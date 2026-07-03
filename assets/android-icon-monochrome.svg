@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Capsule shape for monochrome -->
+  <rect x="262" y="282" width="500" height="460" rx="230" fill="#FFF" />
+  <!-- Capsule divider line -->
+  <rect x="262" y="502" width="500" height="20" rx="4" fill="#000" opacity="0.15" />
+  <!-- Checkmark circle -->
+  <circle cx="680" cy="670" r="120" fill="#FFF" stroke="#000" stroke-width="6" />
+  <!-- Checkmark -->
+  <polyline points="615,670 655,710 740,640" fill="none" stroke="#000" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

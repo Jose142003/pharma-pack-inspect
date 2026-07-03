@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1284" height="2778" viewBox="0 0 1284 2778">
+  <rect width="1284" height="2778" fill="#E6F4FE" />
+
+  <!-- Icon circle background -->
+  <circle cx="642" cy="1200" r="200" fill="#2563EB" />
+
+  <!-- Pill inside icon -->
+  <defs>
+    <linearGradient id="spill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#F97316;stop-opacity:1" />
+      <stop offset="44%" style="stop-color:#F97316;stop-opacity:1" />
+      <stop offset="44%" style="stop-color:#FFF;stop-opacity:1" />
+      <stop offset="56%" style="stop-color:#FFF;stop-opacity:1" />
+      <stop offset="56%" style="stop-color:#22C55E;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#22C55E;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Small pill in splash -->
+  <rect x="557" y="1120" width="170" height="160" rx="80" fill="url(#spill)" />
+
+  <!-- Title -->
+  <text x="642" y="1480" font-family="system-ui, -apple-system, sans-serif" font-size="52" font-weight="800" fill="#1F2937" text-anchor="middle" letter-spacing="-1">PharmaPack Inspect</text>
+
+  <!-- Subtitle -->
+  <text x="642" y="1540" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="400" fill="#6B7280" text-anchor="middle">Inspección inteligente de empaques</text>
+</svg>
