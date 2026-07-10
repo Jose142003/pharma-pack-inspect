@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,14 +8,19 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   ScrollView,
+  SafeAreaView,
 } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { MaterialIcons } from '@expo/vector-icons';
+import { getPreference } from '../database';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useIndustry } from '../context/IndustryContext';
 
 export default function AuthScreen() {
   const { theme } = useTheme();
-  const { login, register } = useAuth();
+  const { login, register, biometricLogin } = useAuth();
+  const { industry } = useIndustry();
 
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
@@ -25,6 +30,23 @@ export default function AuthScreen() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [accountType, setAccountType] = useState<'personal' | 'empresa'>('personal');
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [compatible, enrolled, enabled] = await Promise.all([
+          LocalAuthentication.hasHardwareAsync(),
+          LocalAuthentication.isEnrolledAsync(),
+          getPreference('biometric_enabled'),
+        ]);
+        setBiometricAvailable(compatible && enrolled);
+        setBiometricEnabled(enabled === 'true');
+      } catch {}
+    })();
+  }, []);
 
   async function handleSubmit() {
     setError('');
@@ -53,7 +75,7 @@ export default function AuthScreen() {
     try {
       const errMsg = isLogin
         ? await login(email.trim(), password)
-        : await register(username.trim(), email.trim(), password);
+        : await register(username.trim(), email.trim(), password, accountType);
 
       if (errMsg) setError(errMsg);
     } catch {
@@ -63,11 +85,27 @@ export default function AuthScreen() {
     }
   }
 
+  async function handleBiometricLogin() {
+    try {
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Iniciar sesión con huella',
+        fallbackLabel: 'Usar contraseña',
+      });
+      if (result.success) {
+        const err = await biometricLogin();
+        if (err) setError(err);
+      }
+    } catch {
+      setError('Error al autenticar con huella');
+    }
+  }
+
   const s = makeStyles(theme);
 
   return (
+    <SafeAreaView style={s.container}>
     <KeyboardAvoidingView
-      style={s.container}
+      style={{ flex: 1 }}
       behavior="padding"
     >
       <ScrollView
@@ -76,11 +114,11 @@ export default function AuthScreen() {
       >
         <View style={s.logoSection}>
           <View style={s.logoCircle}>
-            <MaterialIcons name="medication" size={48} color={theme.primary} />
+            <MaterialIcons name={industry.icon as any} size={48} color={theme.primary} />
           </View>
-          <Text style={s.appName}>PharmaPack Inspect</Text>
+          <Text style={s.appName}>{industry.brandName}</Text>
           <Text style={s.tagline}>
-            Inspección inteligente de empaques farmacéuticos
+            {industry.tagline}
           </Text>
         </View>
 
@@ -160,6 +198,45 @@ export default function AuthScreen() {
             </View>
           )}
 
+          {!isLogin && (
+            <View style={s.accountTypeRow}>
+              <Text style={s.accountTypeLabel}>Tipo de cuenta</Text>
+              <View style={s.accountTypeOptions}>
+                <TouchableOpacity
+                  style={[s.accountTypeOption, accountType === 'personal' && s.accountTypeOptionActive]}
+                  onPress={() => setAccountType('personal')}
+                >
+                  <MaterialIcons
+                    name="person"
+                    size={20}
+                    color={accountType === 'personal' ? theme.primary : theme.textSecondary}
+                  />
+                  <Text style={[s.accountTypeText, accountType === 'personal' && s.accountTypeTextActive]}>
+                    Personal
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.accountTypeOption, accountType === 'empresa' && s.accountTypeOptionActive]}
+                  onPress={() => setAccountType('empresa')}
+                >
+                  <MaterialIcons
+                    name="business"
+                    size={20}
+                    color={accountType === 'empresa' ? theme.primary : theme.textSecondary}
+                  />
+                  <Text style={[s.accountTypeText, accountType === 'empresa' && s.accountTypeTextActive]}>
+                    Empresa
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={s.accountTypeHint}>
+                {accountType === 'personal'
+                  ? 'Uso personal gratuito'
+                  : 'Suscripción para control de calidad'}
+              </Text>
+            </View>
+          )}
+
           {error ? (
             <View style={s.errorRow}>
               <MaterialIcons name="error-outline" size={16} color={theme.error} />
@@ -180,9 +257,21 @@ export default function AuthScreen() {
               </Text>
             )}
           </TouchableOpacity>
+
+          {isLogin && biometricAvailable && biometricEnabled && (
+            <TouchableOpacity
+              style={s.bioButton}
+              onPress={handleBiometricLogin}
+              activeOpacity={0.7}
+            >
+              <MaterialIcons name="fingerprint" size={22} color={theme.primary} />
+              <Text style={s.bioButtonText}>Iniciar sesión con huella digital</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -272,5 +361,62 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
     },
     submitDisabled: { opacity: 0.6 },
     submitText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+    bioButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+      padding: 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.primary,
+      marginTop: 8,
+    },
+    bioButtonText: {
+      fontSize: 14,
+      color: theme.primary,
+      fontWeight: '600',
+    },
+    accountTypeRow: {
+      gap: 8,
+    },
+    accountTypeLabel: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.textSecondary,
+      marginBottom: 4,
+    },
+    accountTypeOptions: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    accountTypeOption: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      borderWidth: 2,
+      borderColor: theme.border,
+      padding: 14,
+    },
+    accountTypeOptionActive: {
+      borderColor: theme.primary,
+    },
+    accountTypeText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.textSecondary,
+    },
+    accountTypeTextActive: {
+      color: theme.primary,
+    },
+    accountTypeHint: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      textAlign: 'center',
+    },
   });
 }

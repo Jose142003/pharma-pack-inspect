@@ -9,4 +9,8 @@ export type RootStackParamList = {
   InspectionDetail: { inspectionId: number };
   Settings: undefined;
   Tutorial: undefined;
+  Chat: undefined;
+  ChatReport: { inspectionId?: number } | undefined;
+  Stats: undefined;
+  Subscription: undefined;
 };

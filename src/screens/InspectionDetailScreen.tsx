@@ -10,13 +10,15 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
-import * as Sharing from 'expo-sharing';
-import { File, Paths } from 'expo-file-system';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useIndustry } from '../context/IndustryContext';
 import { getDatabase } from '../database';
 import { ResultCard } from '../components/ResultCard';
-import { useRoute, RouteProp } from '@react-navigation/native';
+import { exportToTxt, exportToPdf, shareReport } from '../utils/exportReport';
+import { useRoute, RouteProp, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../types/navigation';
 
 type DetailRoute = RouteProp<{ InspectionDetail: { inspectionId: number } }, 'InspectionDetail'>;
 
@@ -59,9 +61,12 @@ interface InspectionRow {
 
 export default function InspectionDetailScreen() {
   const route = useRoute<DetailRoute>();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { theme } = useTheme();
+  const { industry } = useIndustry();
   const [inspection, setInspection] = useState<InspectionRow | null>(null);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'txt' | 'pdf' | null>(null);
 
   useEffect(() => {
     loadInspection();
@@ -80,72 +85,19 @@ export default function InspectionDetailScreen() {
     }
   }
 
-  async function exportResult() {
-    if (!inspection) return;
+  async function exportResult(format: 'txt' | 'pdf') {
+    if (!inspection || exporting) return;
+    setExporting(format);
     try {
-      const date = new Date(inspection.created_at).toLocaleString('es-ES');
-      const defectTypesRaw = inspection.defect_types ? JSON.parse(inspection.defect_types) : [];
-      const defectTypes = Array.isArray(defectTypesRaw) ? defectTypesRaw.join(', ') : 'N/A';
-      const report = [
-      '=== PharmaPack Inspect - Reporte ===\n',
-      `Fecha: ${date}`,
-      `Producto: ${inspection.product_name || 'No especificado'}`,
-      `Lote: ${inspection.batch_number || 'No especificado'}`,
-      `Estado general: ${inspection.overall_status}`,
-      '',
-      '--- Detalles del Medicamento ---',
-      inspection.active_ingredient ? `Ingrediente activo: ${inspection.active_ingredient}` : '',
-      inspection.dosage_strength ? `Dosis: ${inspection.dosage_strength}` : '',
-      inspection.dosage_form ? `Forma farmacéutica: ${inspection.dosage_form}` : '',
-      inspection.manufacturer ? `Fabricante: ${inspection.manufacturer}` : '',
-      inspection.expiration_date ? `Vencimiento: ${inspection.expiration_date}` : '',
-      inspection.gtin ? `GTIN: ${inspection.gtin}` : '',
-      inspection.registration_number ? `Registro sanitario: ${inspection.registration_number}` : '',
-      inspection.storage_conditions ? `Almacenamiento: ${inspection.storage_conditions}` : '',
-      '',
-      '--- Dimensiones ---',
-      `Ancho: ${inspection.estimated_width_cm} cm`,
-      `Alto: ${inspection.estimated_height_cm} cm`,
-      `Estado: ${inspection.dimensions_status}`,
-      '',
-      '--- Defectos ---',
-      `Detectados: ${inspection.has_defects ? 'Sí' : 'No'}`,
-      `Cantidad: ${inspection.defect_count}`,
-      `Tipos: ${defectTypes || 'N/A'}`,
-      `Estado: ${inspection.defects_status}`,
-      '',
-      '--- Color ---',
-      `Dominante: ${inspection.dominant_color}`,
-      `Consistencia: ${(inspection.color_consistency * 100).toFixed(0)}%`,
-      `Estado: ${inspection.color_status}`,
-      '',
-      '--- Sello ---',
-      `Intacto: ${inspection.seal_intact ? 'Sí' : 'No'}`,
-      `Confianza: ${(inspection.seal_confidence * 100).toFixed(0)}%`,
-      `Estado: ${inspection.seal_status}`,
-      '',
-      '--- Código de Barras ---',
-      `Detectado: ${inspection.barcode_detected ? 'Sí' : 'No'}`,
-      inspection.barcode_data ? `Dato: ${inspection.barcode_data}` : '',
-      inspection.barcode_type ? `Tipo: ${inspection.barcode_type}` : '',
-      `Estado: ${inspection.barcode_status}`,
-      '',
-      inspection.notes ? '--- Notas ---' : '',
-      inspection.notes || '',
-    ].join('\n');
-
-      const file = new File(Paths.cache, `reporte-${inspection.id}.txt`);
-      await file.create({ overwrite: true });
-      await file.write(report);
-
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri, {
-          mimeType: 'text/plain',
-          dialogTitle: 'Compartir reporte de inspección',
-        });
-      }
+      const uri = format === 'pdf'
+        ? await exportToPdf(inspection, industry)
+        : await exportToTxt(inspection, industry);
+      const mimeType = format === 'pdf' ? 'application/pdf' : 'text/plain';
+      await shareReport(uri, mimeType);
     } catch {
       Alert.alert('Error', 'No se pudo exportar el reporte');
+    } finally {
+      setExporting(null);
     }
   }
 
@@ -213,10 +165,10 @@ export default function InspectionDetailScreen() {
       ) : null}
 
       <View style={s.detailsSection}>
-        <Text style={s.detailsTitle}>Detalles del Medicamento</Text>
+        <Text style={s.detailsTitle}>Detalles del {industry.productLabel}</Text>
         {inspection.active_ingredient ? <Text style={s.detailsText}>Ingrediente activo: {inspection.active_ingredient}</Text> : null}
         {inspection.dosage_strength ? <Text style={s.detailsText}>Dosis: {inspection.dosage_strength}</Text> : null}
-        {inspection.dosage_form ? <Text style={s.detailsText}>Forma farmacéutica: {inspection.dosage_form}</Text> : null}
+        {inspection.dosage_form ? <Text style={s.detailsText}>{industry.extraFields.find(f => f.key === 'dosageForm')?.label ?? 'Forma'}: {inspection.dosage_form}</Text> : null}
         {inspection.manufacturer ? <Text style={s.detailsText}>Fabricante: {inspection.manufacturer}</Text> : null}
         {inspection.expiration_date ? <Text style={s.detailsText}>Vence: {inspection.expiration_date}</Text> : null}
         {inspection.gtin ? <Text style={s.detailsText}>GTIN: {inspection.gtin}</Text> : null}
@@ -275,9 +227,34 @@ export default function InspectionDetailScreen() {
         )}
       </ResultCard>
 
-      <TouchableOpacity style={s.exportButton} onPress={exportResult}>
-        <MaterialIcons name="share" size={20} color="#fff" />
-        <Text style={s.exportText}>Compartir reporte</Text>
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+        <TouchableOpacity
+          style={[s.exportButton, { flex: 1 }, exporting && { opacity: 0.6 }]}
+          onPress={() => exportResult('txt')}
+          disabled={!!exporting}
+          activeOpacity={0.7}
+        >
+          <MaterialIcons name="text-snippet" size={18} color="#fff" />
+          <Text style={s.exportText}>{exporting === 'txt' ? '...' : 'TXT'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.exportButton, { flex: 1 }, exporting && { opacity: 0.6 }]}
+          onPress={() => exportResult('pdf')}
+          disabled={!!exporting}
+          activeOpacity={0.7}
+        >
+          <MaterialIcons name="picture-as-pdf" size={18} color="#fff" />
+          <Text style={s.exportText}>{exporting === 'pdf' ? '...' : 'PDF'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity
+        style={[s.chatButton]}
+        onPress={() => navigation.navigate('ChatReport', { inspectionId: inspection.id })}
+        activeOpacity={0.7}
+      >
+        <MaterialIcons name="chat" size={20} color="#fff" />
+        <Text style={s.exportText}>Compartir en Chat</Text>
       </TouchableOpacity>
 
       <Modal visible={!!fullscreenImage} transparent animationType="fade">
@@ -372,8 +349,19 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       padding: 16,
       borderRadius: 12,
       marginTop: 8,
+      gap: 8,
+    },
+    chatButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.primary,
+      padding: 16,
+      borderRadius: 12,
+      marginTop: 8,
       marginBottom: 32,
       gap: 8,
+      opacity: 0.85,
     },
     exportText: { color: '#fff', fontSize: 16, fontWeight: '600' },
     fullscreenOverlay: {

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { getPreference } from '../database';
+import { getPreference, getSubscription } from '../database';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { SplashScreen } from '../components/SplashScreen';
@@ -14,14 +14,19 @@ import SettingsScreen from '../screens/SettingsScreen';
 import HistoryScreen from '../screens/HistoryScreen';
 import InspectionDetailScreen from '../screens/InspectionDetailScreen';
 import LockScreen from '../screens/LockScreen';
+import ChatScreen from '../screens/ChatScreen';
+import ChatReportScreen from '../screens/ChatReportScreen';
+import StatsScreen from '../screens/StatsScreen';
+import SubscriptionScreen from '../screens/SubscriptionScreen';
 
 const Stack = createNativeStackNavigator();
 const INACTIVITY_TIMEOUT = 5 * 60 * 1000;
 
 export default function AppNavigator() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, updateProfile } = useAuth();
   const { theme, mode } = useTheme();
   const [locked, setLocked] = useState<boolean | null>(null);
+  const [localNeedsSub, setLocalNeedsSub] = useState<boolean | null>(null);
   const appState = useRef(AppState.currentState);
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -50,8 +55,30 @@ export default function AppNavigator() {
 
   useEffect(() => {
     checkPin();
+    checkSubscription();
     return clearInactivityTimer;
   }, [user]);
+
+  async function checkSubscription() {
+    if (!user) {
+      setLocalNeedsSub(null);
+      return;
+    }
+    if (user.accountType !== 'empresa') {
+      setLocalNeedsSub(false);
+      return;
+    }
+    if (user.needsSubscription) {
+      setLocalNeedsSub(true);
+      return;
+    }
+    try {
+      const sub = await getSubscription(user.id);
+      setLocalNeedsSub(!sub);
+    } catch {
+      setLocalNeedsSub(true);
+    }
+  }
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
@@ -101,6 +128,14 @@ export default function AppNavigator() {
           <Stack.Screen name="Lock">
             {() => <LockScreen onUnlock={() => { setLocked(false); startInactivityTimer(); }} />}
           </Stack.Screen>
+        ) : localNeedsSub === null ? (
+          <Stack.Screen name="SplashLoading">
+            {() => <SplashScreen />}
+          </Stack.Screen>
+        ) : localNeedsSub ? (
+          <Stack.Screen name="Subscription">
+            {() => <SubscriptionScreen onSubscribed={() => { setLocalNeedsSub(false); updateProfile({ needsSubscription: false }).catch(() => {}); }} />}
+          </Stack.Screen>
         ) : !user.tutorialCompleted ? (
           <Stack.Screen name="Onboarding" component={TutorialScreen} options={{ headerShown: false }} />
         ) : (
@@ -146,6 +181,29 @@ export default function AppNavigator() {
               component={TutorialScreen}
               options={{ headerShown: false }}
             />
+            <Stack.Screen
+              name="Chat"
+              component={ChatScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="ChatReport"
+              component={ChatReportScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="Stats"
+              component={StatsScreen}
+              options={{
+                headerShown: true,
+                title: 'Estadísticas',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
+            />
+            <Stack.Screen name="Subscription" options={{ headerShown: false }}>
+            {() => <SubscriptionScreen onSubscribed={() => { setLocalNeedsSub(false); updateProfile({ needsSubscription: false }).catch(() => {}); }} />}
+            </Stack.Screen>
           </>
         )}
       </Stack.Navigator>

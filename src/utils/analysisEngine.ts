@@ -207,6 +207,172 @@ export function analyzeDefects(
   };
 }
 
+export interface SubjectAnalysis {
+  isMedication: boolean;
+  confidence: number;
+  label: string;
+  hasTextRegions: boolean;
+  textRegionCount: number;
+  status: 'ok' | 'warning' | 'error';
+}
+
+export interface SubjectLabels {
+  detected: string;
+  notDetected: string;
+  possible: string;
+}
+
+export const DEFAULT_SUBJECT_LABELS: SubjectLabels = {
+  detected: 'Empaque farmacéutico detectado',
+  notDetected: 'No se reconoce como empaque farmacéutico',
+  possible: 'Posible empaque farmacéutico',
+};
+
+export const MARKET_SUBJECT_LABELS: SubjectLabels = {
+  detected: 'Empaque de producto detectado',
+  notDetected: 'No se reconoce como empaque de producto',
+  possible: 'Posible empaque de producto',
+};
+
+export const GENERAL_SUBJECT_LABELS: SubjectLabels = {
+  detected: 'Empaque detectado',
+  notDetected: 'No se reconoce como empaque válido',
+  possible: 'Posible empaque detectado',
+};
+
+export function getSubjectLabels(industryId: string): SubjectLabels {
+  switch (industryId) {
+    case 'markets': return MARKET_SUBJECT_LABELS;
+    case 'general': return GENERAL_SUBJECT_LABELS;
+    default: return DEFAULT_SUBJECT_LABELS;
+  }
+}
+
+export function analyzeSubjectType(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  labels: SubjectLabels = DEFAULT_SUBJECT_LABELS,
+  threshold = 55
+): SubjectAnalysis {
+  const totalPixels = width * height;
+  const len = totalPixels * 4;
+
+  const gray = new Uint8Array(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    const off = i * 4;
+    gray[i] = (pixels[off] * 77 + pixels[off + 1] * 150 + pixels[off + 2] * 29) >> 8;
+  }
+
+  let mean = 0;
+  for (let i = 0; i < totalPixels; i++) mean += gray[i];
+  mean /= totalPixels;
+
+  let variance = 0;
+  for (let i = 0; i < totalPixels; i++) {
+    const d = gray[i] - mean;
+    variance += d * d;
+  }
+  variance /= totalPixels;
+  const stdDev = Math.sqrt(variance);
+
+  const h = height;
+  const w = width;
+  const edgeMap = new Uint8Array(totalPixels);
+  let totalEdgeStrength = 0;
+  const edgeThreshold = 30;
+
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = y * w + x;
+      const gx =
+        gray[idx - w - 1] * -1 + gray[idx - 1] * -2 + gray[idx + w - 1] * -1 +
+        gray[idx - w + 1] *  1 + gray[idx + 1] *  2 + gray[idx + w + 1] *  1;
+      const gy =
+        gray[idx - w - 1] * -1 + gray[idx - w] * -2 + gray[idx - w + 1] * -1 +
+        gray[idx + w - 1] *  1 + gray[idx + w] *  2 + gray[idx + w + 1] *  1;
+      const mag = Math.min(255, Math.round(Math.sqrt(gx * gx + gy * gy)));
+      edgeMap[idx] = mag;
+      if (mag > edgeThreshold) totalEdgeStrength++;
+    }
+  }
+
+  const edgeDensity = totalEdgeStrength / totalPixels;
+
+  let textRegionCount = 0;
+  let inTextRow = false;
+  let rowTextCount = 0;
+  const minTextRows = 3;
+
+  for (let y = 2; y < h - 2; y++) {
+    let edgeCountInRow = 0;
+    for (let x = 2; x < w - 2; x++) {
+      if (edgeMap[y * w + x] > edgeThreshold) edgeCountInRow++;
+    }
+    const rowEdgeDensity = edgeCountInRow / w;
+    if (rowEdgeDensity > 0.08 && rowEdgeDensity < 0.5) {
+      rowTextCount++;
+      if (!inTextRow) inTextRow = true;
+    } else {
+      if (inTextRow && rowTextCount >= minTextRows) textRegionCount++;
+      inTextRow = false;
+      rowTextCount = 0;
+    }
+  }
+  if (inTextRow && rowTextCount >= minTextRows) textRegionCount++;
+
+  const bucketSize = 64;
+  const numBuckets = 256 / bucketSize;
+  const colorBuckets = new Set<number>();
+  const step = 4;
+  for (let i = 0; i < len; i += 4 * step) {
+    const ri = (pixels[i] / bucketSize) | 0;
+    const gi = (pixels[i + 1] / bucketSize) | 0;
+    const bi = (pixels[i + 2] / bucketSize) | 0;
+    colorBuckets.add((ri * numBuckets + gi) * numBuckets + bi);
+  }
+  const colorVariety = colorBuckets.size;
+
+  let score = 0;
+
+  if (edgeDensity > 0.05 && edgeDensity < 0.25) score += 25;
+  else if (edgeDensity >= 0.25 && edgeDensity < 0.4) score += 5;
+  else if (edgeDensity >= 0.4) score -= 25;
+  else score -= 10;
+
+  if (stdDev > 40) score += 25;
+  else score -= 10;
+
+  if (textRegionCount >= 2) score += 30;
+  else if (textRegionCount === 1) score += 15;
+  else score -= 15;
+
+  if (colorVariety >= 4 && colorVariety <= 20) score += 20;
+  else score -= 10;
+
+  const isMedication = score >= threshold;
+  const confidence = Math.max(0, Math.min(100, score));
+
+  let label: string;
+  let status: 'ok' | 'warning' | 'error';
+  if (isMedication) {
+    label = labels.detected;
+    status = score >= 70 ? 'ok' : 'warning';
+  } else {
+    label = labels.notDetected;
+    status = 'error';
+  }
+
+  return {
+    isMedication,
+    confidence,
+    label,
+    hasTextRegions: textRegionCount > 0,
+    textRegionCount,
+    status,
+  };
+}
+
 export function analyzeSeal(
   pixels: Uint8Array,
   width: number,

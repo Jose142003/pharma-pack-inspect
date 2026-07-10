@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import * as FileSystem from 'expo-file-system';
+import { File } from 'expo-file-system';
 import type { InspectionResult } from '../utils/imageAnalysis';
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -112,6 +112,32 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
   } catch {
     // index exists
   }
+
+  try {
+    await database.execAsync(`ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'personal'`);
+  } catch {
+    // column already exists
+  }
+
+  try {
+    await database.execAsync('ALTER TABLE inspections ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+  } catch { }
+
+  try {
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS subscriptions (
+        user_id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        start_date INTEGER NOT NULL,
+        end_date INTEGER NOT NULL,
+        auto_renew INTEGER NOT NULL DEFAULT 1,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+  } catch {
+    // table exists
+  }
 }
 
 export interface StoredUser {
@@ -122,23 +148,26 @@ export interface StoredUser {
   profile_photo: string | null;
   created_at: number;
   tutorial_completed: number;
+  account_type: string;
 }
 
 export async function createUser(
   id: string,
   username: string,
   email: string,
-  password: string
+  password: string,
+  accountType: string = 'personal'
 ): Promise<void> {
   const database = await getDatabase();
   await database.runAsync(
-    `INSERT INTO users (id, username, email, password, created_at, tutorial_completed)
-     VALUES (?, ?, ?, ?, ?, 0)`,
+    `INSERT INTO users (id, username, email, password, created_at, tutorial_completed, account_type)
+     VALUES (?, ?, ?, ?, ?, 0, ?)`,
     id,
     username,
     email,
     password,
-    Date.now()
+    Date.now(),
+    accountType
   );
 }
 
@@ -181,6 +210,7 @@ export async function updateUser(
     password: string;
     profile_photo: string | null;
     tutorial_completed: number;
+    account_type: string;
   }>
 ): Promise<void> {
   const database = await getDatabase();
@@ -295,12 +325,14 @@ export interface HistoryItem {
 
 export async function getInspectionHistory(
   userId: string,
-  limit = 20
+  limit = 20,
+  includeDeleted = false
 ): Promise<HistoryItem[]> {
   const database = await getDatabase();
+  const whereDeleted = includeDeleted ? '' : 'AND (deleted IS NULL OR deleted = 0)';
   return database.getAllAsync(
     `SELECT id, estimated_width_cm, estimated_height_cm, overall_status, created_at, product_name, batch_number
-     FROM inspections WHERE user_id = ?
+     FROM inspections WHERE user_id = ? ${whereDeleted}
      ORDER BY created_at DESC LIMIT ?`,
     userId,
     limit
@@ -370,7 +402,7 @@ async function deleteImageFiles(database: SQLite.SQLiteDatabase, userId: string)
         try { const parsed = JSON.parse(row.image_uris); if (Array.isArray(parsed)) uris.push(...parsed); } catch {}
       }
       for (const uri of uris) {
-        try { const fileInfo = await FileSystem.getInfoAsync(uri); if (fileInfo.exists) await FileSystem.deleteAsync(uri); } catch {}
+        try { const file = new File(uri); if (file.exists) file.delete(); } catch {}
       }
     }
   } catch {}
@@ -379,7 +411,7 @@ async function deleteImageFiles(database: SQLite.SQLiteDatabase, userId: string)
 export async function deleteAllInspections(userId: string): Promise<void> {
   const database = await getDatabase();
   await deleteImageFiles(database, userId);
-  await database.runAsync('DELETE FROM inspections WHERE user_id = ?', userId);
+  await database.runAsync('UPDATE inspections SET deleted = 1 WHERE user_id = ?', userId);
 }
 
 export async function deleteSingleInspection(id: number): Promise<void> {
@@ -395,9 +427,74 @@ export async function deleteSingleInspection(id: number): Promise<void> {
         try { const parsed = JSON.parse(row.image_uris); if (Array.isArray(parsed)) uris.push(...parsed); } catch {}
       }
       for (const uri of uris) {
-        try { const fileInfo = await FileSystem.getInfoAsync(uri); if (fileInfo.exists) await FileSystem.deleteAsync(uri); } catch {}
+        try { const file = new File(uri); if (file.exists) file.delete(); } catch {}
       }
     }
   } catch {}
-  await database.runAsync('DELETE FROM inspections WHERE id = ?', id);
+  await database.runAsync('UPDATE inspections SET deleted = 1 WHERE id = ?', id);
+}
+
+export interface SubscriptionRow {
+  user_id: string;
+  plan_id: string;
+  status: string;
+  start_date: number;
+  end_date: number;
+  auto_renew: number;
+}
+
+export async function saveSubscription(
+  userId: string,
+  planId: string,
+  status: string = 'active',
+  endDate?: number
+): Promise<void> {
+  const database = await getDatabase();
+  const now = Date.now();
+  const end = endDate ?? now + 30 * 24 * 60 * 60 * 1000;
+  await database.runAsync(
+    `INSERT OR REPLACE INTO subscriptions (user_id, plan_id, status, start_date, end_date, auto_renew)
+     VALUES (?, ?, ?, ?, ?, 1)`,
+    userId, planId, status, now, end
+  );
+}
+
+export async function getSubscription(userId: string): Promise<SubscriptionRow | null> {
+  const database = await getDatabase();
+  const row = await database.getFirstAsync<SubscriptionRow>(
+    'SELECT * FROM subscriptions WHERE user_id = ?',
+    userId
+  );
+  return row ?? null;
+}
+
+export async function isSubscriptionActive(userId: string): Promise<boolean> {
+  const db = await getDatabase();
+  const sub = await getSubscription(userId);
+  if (!sub) return false;
+  if (sub.status !== 'active') return false;
+  if (Date.now() > sub.end_date) {
+    await db.runAsync(
+      "UPDATE subscriptions SET status = 'expired' WHERE user_id = ?",
+      userId
+    );
+    return false;
+  }
+  return true;
+}
+
+export async function cancelSubscription(userId: string): Promise<void> {
+  const database = await getDatabase();
+  await database.runAsync(
+    "UPDATE subscriptions SET auto_renew = 0 WHERE user_id = ?",
+    userId
+  );
+}
+
+export async function getDaysUntilExpiry(userId: string): Promise<number | null> {
+  const sub = await getSubscription(userId);
+  if (!sub) return null;
+  const remaining = sub.end_date - Date.now();
+  if (remaining <= 0) return 0;
+  return Math.ceil(remaining / (24 * 60 * 60 * 1000));
 }

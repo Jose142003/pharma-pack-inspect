@@ -10,13 +10,16 @@ import {
   Switch,
   TextInput,
   Modal,
+  Linking,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme, ThemeMode } from '../context/ThemeContext';
+import { useIndustry } from '../context/IndustryContext';
 import { useAuth } from '../context/AuthContext';
-import { savePreference, getPreference, deletePreference, deleteAllInspections } from '../database';
+import { INDUSTRIES } from '../constants/industries';
+import { savePreference, getPreference, deletePreference, deleteAllInspections, getDaysUntilExpiry, cancelSubscription } from '../database';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
 
@@ -26,10 +29,12 @@ type Props = {
 
 export default function SettingsScreen({ navigation }: Props) {
   const { theme, mode, setMode } = useTheme();
+  const { industry, industryId, setIndustryId } = useIndustry();
   const { user, updateProfile, logout, deleteAccount, changePassword, inspectionCount } = useAuth();
   const [historyCount, setHistoryCount] = useState(0);
   const [lockEnabled, setLockEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [pinModal, setPinModal] = useState(false);
   const [newPin, setNewPin] = useState('');
   const [passwordModal, setPasswordModal] = useState(false);
@@ -39,6 +44,7 @@ export default function SettingsScreen({ navigation }: Props) {
   const [saving, setSaving] = useState(false);
   const [editingUsername, setEditingUsername] = useState('');
   const [editingEmail, setEditingEmail] = useState('');
+  const [subscriptionDays, setSubscriptionDays] = useState<number | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -52,10 +58,23 @@ export default function SettingsScreen({ navigation }: Props) {
   }, [inspectionCount]);
 
   useEffect(() => {
-    getPreference('app_pin').then((v) => setLockEnabled(v !== null)).catch(() => {});
-    LocalAuthentication.hasHardwareAsync().then((h) =>
-      LocalAuthentication.isEnrolledAsync().then((e) => setBiometricAvailable(h && e))
-    ).catch(() => {});
+    if (user?.accountType === 'empresa') {
+      getDaysUntilExpiry(user.id).then(setSubscriptionDays).catch(() => {});
+    }
+  }, [user]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const pin = await getPreference('app_pin');
+        setLockEnabled(pin !== null);
+        const bio = await getPreference('biometric_enabled');
+        setBiometricEnabled(bio === 'true');
+        const h = await LocalAuthentication.hasHardwareAsync();
+        const e = await LocalAuthentication.isEnrolledAsync();
+        setBiometricAvailable(h && e);
+      } catch {}
+    })();
   }, []);
 
   async function saveProfileChanges() {
@@ -115,10 +134,10 @@ export default function SettingsScreen({ navigation }: Props) {
   async function toggleLock(value: boolean) {
     try {
       if (value) {
+        setLockEnabled(true);
         setPinModal(true);
       } else {
         await deletePreference('app_pin');
-        await deletePreference('biometric_enabled');
         setLockEnabled(false);
       }
     } catch {
@@ -126,18 +145,33 @@ export default function SettingsScreen({ navigation }: Props) {
     }
   }
 
-  async function savePin() {
+  async function toggleBiometric(value: boolean) {
     try {
-      if (newPin.length !== 4) return;
-      await savePreference('app_pin', newPin);
-      if (biometricAvailable) {
+      if (value) {
         await savePreference('biometric_enabled', 'true');
+        if (user) await savePreference('biometric_user_id', user.id);
+      } else {
+        await deletePreference('biometric_enabled');
+        await deletePreference('biometric_user_id');
       }
+      setBiometricEnabled(value);
+    } catch {
+      Alert.alert('Error', 'No se pudo cambiar la configuración biométrica');
+    }
+  }
+
+  async function savePin() {
+    if (newPin.length !== 4 || saving) return;
+    setSaving(true);
+    try {
+      await savePreference('app_pin', newPin);
       setLockEnabled(true);
       setPinModal(false);
       setNewPin('');
     } catch {
       Alert.alert('Error', 'No se pudo guardar el PIN');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -192,7 +226,7 @@ export default function SettingsScreen({ navigation }: Props) {
   const s = makeStyles(theme);
 
   return (
-    <ScrollView style={s.container} contentContainerStyle={s.content}>
+      <ScrollView style={s.container} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
       <View style={s.profileSection}>
         <TouchableOpacity onPress={pickProfilePhoto} disabled={saving}>
           {user?.profilePhoto ? (
@@ -262,7 +296,7 @@ export default function SettingsScreen({ navigation }: Props) {
           </View>
           <View style={s.statCard}>
             <MaterialIcons name="calendar-today" size={28} color={theme.primary} />
-            <Text style={s.statNumber}>1.0.0</Text>
+            <Text style={s.statNumber}>2.0.0</Text>
             <Text style={s.statLabel}>Versión</Text>
           </View>
         </View>
@@ -314,6 +348,32 @@ export default function SettingsScreen({ navigation }: Props) {
       </View>
 
       <View style={s.section}>
+        <Text style={s.sectionTitle}>Industria</Text>
+        {INDUSTRIES.map((ind) => (
+          <TouchableOpacity
+            key={ind.id}
+            style={[s.industryOption, industryId === ind.id && s.industryOptionActive]}
+            onPress={() => setIndustryId(ind.id)}
+          >
+            <MaterialIcons
+              name={ind.icon as any}
+              size={24}
+              color={industryId === ind.id ? theme.primary : theme.textSecondary}
+            />
+            <View style={s.industryInfo}>
+              <Text style={[s.industryName, industryId === ind.id && s.industryNameActive]}>
+                {ind.name}
+              </Text>
+              <Text style={s.industryDesc}>{ind.description}</Text>
+            </View>
+            {industryId === ind.id && (
+              <MaterialIcons name="check-circle" size={20} color={theme.primary} />
+            )}
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={s.section}>
         <Text style={s.sectionTitle}>Seguridad</Text>
 
         <View style={s.settingRow}>
@@ -328,6 +388,21 @@ export default function SettingsScreen({ navigation }: Props) {
             thumbColor="#fff"
           />
         </View>
+
+        {biometricAvailable && (
+          <View style={[s.settingRow, { marginTop: 8 }]}>
+            <View style={s.settingInfo}>
+              <MaterialIcons name="fingerprint" size={22} color={theme.text} />
+              <Text style={s.settingLabel}>Huella digital</Text>
+            </View>
+            <Switch
+              value={biometricEnabled}
+              onValueChange={toggleBiometric}
+              trackColor={{ false: theme.border, true: theme.primary }}
+              thumbColor="#fff"
+            />
+          </View>
+        )}
 
         <TouchableOpacity
           style={s.menuRow}
@@ -365,6 +440,48 @@ export default function SettingsScreen({ navigation }: Props) {
       <View style={s.section}>
         <Text style={s.sectionTitle}>Cuenta</Text>
 
+        <View style={s.accountTypeRow}>
+          <MaterialIcons
+            name={user?.accountType === 'empresa' ? 'business' : 'person'}
+            size={22}
+            color={theme.primary}
+          />
+          <View style={s.accountTypeInfo}>
+            <Text style={s.accountTypeValue}>
+              {user?.accountType === 'empresa' ? 'Empresa' : 'Personal'}
+            </Text>
+            <Text style={s.accountTypeDesc}>
+              {user?.accountType === 'empresa'
+                ? subscriptionDays !== null
+                  ? subscriptionDays > 0
+                    ? `Suscripción activa — ${subscriptionDays} días restantes`
+                    : 'Suscripción vencida'
+                  : 'Suscripción activa'
+                : 'Uso personal gratuito'}
+            </Text>
+          </View>
+          {user?.accountType === 'empresa' && subscriptionDays !== null && subscriptionDays <= 30 && (
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Subscription')}
+              style={{ padding: 8 }}
+            >
+              <MaterialIcons name="payment" size={22} color={theme.primary} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {user?.accountType === 'empresa' && (
+          <TouchableOpacity style={s.menuRow} onPress={() => navigation.navigate('Subscription')}>
+            <MaterialIcons name="payment" size={22} color={theme.text} />
+            <Text style={s.menuLabel}>
+              {subscriptionDays !== null && subscriptionDays > 0
+                ? `Renovar suscripción (${subscriptionDays} días)`
+                : 'Gestionar suscripción'}
+            </Text>
+            <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
+          </TouchableOpacity>
+        )}
+
         <TouchableOpacity style={s.menuRow} onPress={pickProfilePhoto}>
           <MaterialIcons name="photo-camera" size={22} color={theme.text} />
           <Text style={s.menuLabel}>Cambiar Foto de Perfil</Text>
@@ -391,8 +508,14 @@ export default function SettingsScreen({ navigation }: Props) {
         <View style={s.menuRow}>
           <MaterialIcons name="info" size={22} color={theme.text} />
           <Text style={s.menuLabel}>Versión</Text>
-          <Text style={s.versionText}>1.0.0</Text>
+          <Text style={s.versionText}>2.0.1</Text>
         </View>
+        <TouchableOpacity style={s.menuRow} onPress={() => Linking.openURL('mailto:jose14chacon2003@gmail.com')}>
+          <MaterialIcons name="email" size={22} color={theme.text} />
+          <Text style={s.menuLabel}>Contacto</Text>
+          <Text style={s.versionText}>jose14chacon2003@gmail.com</Text>
+          <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
+        </TouchableOpacity>
       </View>
 
       {/* PIN Modal */}
@@ -413,16 +536,18 @@ export default function SettingsScreen({ navigation }: Props) {
             <View style={s.modalButtons}>
               <TouchableOpacity
                 style={s.modalCancel}
-                onPress={() => { setPinModal(false); setNewPin(''); }}
+                onPress={() => { setPinModal(false); setNewPin(''); setLockEnabled(false); }}
+                activeOpacity={0.7}
               >
                 <Text style={s.modalCancelText}>Cancelar</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[s.modalConfirm, newPin.length !== 4 && { opacity: 0.5 }]}
+                style={[s.modalConfirm, (newPin.length !== 4 || saving) && { opacity: 0.5 }]}
                 onPress={savePin}
-                disabled={newPin.length !== 4}
+                disabled={newPin.length !== 4 || saving}
+                activeOpacity={0.7}
               >
-                <Text style={s.modalConfirmText}>Guardar</Text>
+                <Text style={s.modalConfirmText}>{saving ? 'Guardando...' : 'Guardar'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -733,6 +858,60 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       fontSize: 15,
       fontWeight: '600',
       color: '#fff',
+    },
+    industryOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 8,
+      borderWidth: 2,
+      borderColor: theme.border,
+      gap: 12,
+    },
+    industryOptionActive: {
+      borderColor: theme.primary,
+    },
+    industryInfo: {
+      flex: 1,
+    },
+    industryName: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: theme.text,
+    },
+    industryNameActive: {
+      color: theme.primary,
+    },
+    industryDesc: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      marginTop: 2,
+    },
+    accountTypeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 12,
+      gap: 14,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    accountTypeInfo: {
+      flex: 1,
+    },
+    accountTypeValue: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: theme.text,
+    },
+    accountTypeDesc: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      marginTop: 2,
     },
   });
 }

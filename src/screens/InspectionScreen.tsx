@@ -20,13 +20,16 @@ import {
   BarcodeScanningResult,
 } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { File, Paths } from 'expo-file-system';
+import { Paths, File } from 'expo-file-system';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useIndustry } from '../context/IndustryContext';
 import { useAuth } from '../context/AuthContext';
 import { saveInspection } from '../database';
 import { ResultCard } from '../components/ResultCard';
 import { analyzeImage, InspectionResult } from '../utils/imageAnalysis';
+import { getSubjectLabels } from '../utils/analysisEngine';
+import { recognizeText } from '../utils/ocr';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
 
@@ -46,7 +49,7 @@ interface PhotoEntry {
 
 const SIDE_LABELS = ['Frente', 'Posterior', 'Lateral Izq.', 'Lateral Der.'];
 
-function aggregateResults(photos: PhotoEntry[]): InspectionResult | null {
+function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: string; possibleDetectionLabel: string; notDetectionLabel: string }): InspectionResult | null {
   const results = photos.map(p => p.result).filter(Boolean) as InspectionResult[];
   if (results.length === 0) return null;
 
@@ -60,6 +63,10 @@ function aggregateResults(photos: PhotoEntry[]): InspectionResult | null {
       if (!allDefectTypes.includes(dt)) allDefectTypes.push(dt);
     }
   }
+
+  const worstSubject = results.map(r => r.subjectType.status).reduce((a, s) => worst(a) > worst(s) ? a : s);
+  const avgConfidence = Math.round(results.reduce((sum, r) => sum + r.subjectType.confidence, 0) / results.length);
+  const totalTextRegions = results.reduce((sum, r) => sum + r.subjectType.textRegionCount, 0);
 
   const aggregated: InspectionResult = {
     dimensions: {
@@ -90,6 +97,18 @@ function aggregateResults(photos: PhotoEntry[]): InspectionResult | null {
       type: results.find(r => r.barcode.type)?.barcode.type ?? null,
       status: results.map(r => r.barcode.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
     },
+    subjectType: {
+      isMedication: results.every(r => r.subjectType.isMedication),
+      confidence: avgConfidence,
+      label: worstSubject === 'error'
+        ? industry.notDetectionLabel
+        : worstSubject === 'warning'
+          ? industry.possibleDetectionLabel
+          : industry.detectionLabel,
+      hasTextRegions: results.some(r => r.subjectType.hasTextRegions),
+      textRegionCount: totalTextRegions,
+      status: worstSubject,
+    },
     overallStatus: 'ok',
   };
 
@@ -99,6 +118,7 @@ function aggregateResults(photos: PhotoEntry[]): InspectionResult | null {
     aggregated.color.status,
     aggregated.seal.status,
     aggregated.barcode.status,
+    aggregated.subjectType.status,
   ];
   aggregated.overallStatus = allStatuses.includes('error') ? 'error' : allStatuses.includes('warning') ? 'warning' : 'ok';
 
@@ -108,6 +128,7 @@ function aggregateResults(photos: PhotoEntry[]): InspectionResult | null {
 export default function InspectionScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const { user, refreshInspectionCount } = useAuth();
+  const { industry } = useIndustry();
   const [facing, setFacing] = useState<CameraType>('back');
   const [permission, requestPermission] = useCameraPermissions();
   const [photos, setPhotos] = useState<PhotoEntry[]>([]);
@@ -116,6 +137,11 @@ export default function InspectionScreen({ navigation }: Props) {
   const [savedInspectionId, setSavedInspectionId] = useState<number | null>(null);
   const [showMedFields, setShowMedFields] = useState(false);
   const barcodeData = useRef<BarcodeScanningResult | null>(null);
+
+  const extraFieldPlaceholder = (key: string): string => {
+    const field = industry.extraFields.find((f) => f.key === key);
+    return field?.placeholder ?? key;
+  };
   const [barcodeFeedback, setBarcodeFeedback] = useState<string | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const [batchNumber, setBatchNumber] = useState('');
@@ -135,10 +161,10 @@ export default function InspectionScreen({ navigation }: Props) {
   async function copyToPermanent(uri: string): Promise<string> {
     const ext = uri.split('.').pop() || 'jpg';
     const filename = `inspect_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
-    const source = new File(uri);
-    const dest = new File(Paths.document, filename);
-    await source.copy(dest);
-    return dest.uri;
+    const destFile = new File(Paths.document, filename);
+    const srcFile = new File(uri);
+    await srcFile.copy(destFile);
+    return destFile.uri;
   }
 
   const takePhoto = useCallback(async () => {
@@ -225,15 +251,16 @@ export default function InspectionScreen({ navigation }: Props) {
 
     try {
       const updatedPhotos = [...photos];
+      const labels = getSubjectLabels(industry.id);
       const results = await Promise.all(
-        updatedPhotos.map(p => analyzeImage(p.uri, p.width, p.height, p.base64))
+        updatedPhotos.map(p => analyzeImage(p.uri, p.width, p.height, p.base64, labels, industry.id))
       );
       for (let i = 0; i < updatedPhotos.length; i++) {
         updatedPhotos[i] = { ...updatedPhotos[i], result: results[i] };
       }
 
       setPhotos(updatedPhotos);
-      const aggregated = aggregateResults(updatedPhotos);
+      const aggregated = aggregateResults(updatedPhotos, industry);
 
       let finalResult = aggregated;
       if (finalResult && barcodeData.current) {
@@ -247,6 +274,23 @@ export default function InspectionScreen({ navigation }: Props) {
             status: 'ok',
           },
         };
+      }
+
+      const firstPhoto = updatedPhotos[0];
+      if (firstPhoto) {
+        try {
+          const ocrResult = await recognizeText(firstPhoto.uri);
+          if (ocrResult) {
+            if (ocrResult.productName) setProductName(ocrResult.productName);
+            if (ocrResult.activeIngredient) setActiveIngredient(ocrResult.activeIngredient);
+            if (ocrResult.dosageStrength) setDosageStrength(ocrResult.dosageStrength);
+            if (ocrResult.manufacturer) setManufacturer(ocrResult.manufacturer);
+            if (ocrResult.batchNumber) setBatchNumber(ocrResult.batchNumber);
+            if (ocrResult.expirationDate) setExpirationDate(ocrResult.expirationDate);
+            if (ocrResult.registrationNumber) setRegistrationNumber(ocrResult.registrationNumber);
+            if (ocrResult.gtin) setGtin(ocrResult.gtin);
+          }
+        } catch {}
       }
 
       setAnalyzedResult(finalResult);
@@ -348,6 +392,13 @@ export default function InspectionScreen({ navigation }: Props) {
     );
   }
 
+  const allAnalysisError = analyzedResult
+    ? [analyzedResult.dimensions, analyzedResult.defects, analyzedResult.color, analyzedResult.seal]
+        .filter(m => m.status === 'error').length >= 3
+    : false;
+
+  const isSubjectError = analyzedResult?.subjectType.status === 'error';
+
   if (analyzedResult) {
     const statusColor =
       analyzedResult.overallStatus === 'ok'
@@ -363,12 +414,12 @@ export default function InspectionScreen({ navigation }: Props) {
             <MaterialIcons name="arrow-back" size={24} color={theme.text} />
           </TouchableOpacity>
           <View style={s.headerCenter}>
-            <Text style={s.headerTitle}>PharmaPack Inspect</Text>
+            <Text style={s.headerTitle}>{industry.brandName}</Text>
             <Text style={s.headerSubtitle}>Resultado de Inspección</Text>
           </View>
         </View>
 
-        <ScrollView style={s.resultsContainer}>
+        <ScrollView style={s.resultsContainer} keyboardShouldPersistTaps="handled">
           <View style={[s.statusBanner, { backgroundColor: statusColor }]}>
             <MaterialIcons
               name={analyzedResult.overallStatus === 'ok' ? 'check-circle' : analyzedResult.overallStatus === 'warning' ? 'warning' : 'cancel'}
@@ -383,6 +434,24 @@ export default function InspectionScreen({ navigation }: Props) {
             {photos.length} foto{photos.length !== 1 ? 's' : ''} analizada{photos.length !== 1 ? 's' : ''}
           </Text>
 
+          {isSubjectError && (
+            <View style={[s.statusBanner, { backgroundColor: theme.error, marginBottom: 12 }]}>
+              <MaterialIcons name="cancel" size={24} color="#fff" />
+              <Text style={[s.statusText, { fontSize: 14 }]}>
+                ERROR: La imagen no corresponde a un {industry.productLabel.toLowerCase()} válido.
+              </Text>
+            </View>
+          )}
+
+          {allAnalysisError && !isSubjectError && (
+            <View style={[s.statusBanner, { backgroundColor: theme.warning, marginBottom: 12 }]}>
+              <MaterialIcons name="info" size={24} color="#fff" />
+              <Text style={[s.statusText, { fontSize: 14 }]}>
+                No se pudo verificar el empaque correctamente. Asegúrate de que las fotos muestren claramente el producto.
+              </Text>
+            </View>
+          )}
+
           <View style={s.thumbnailsRow}>
             {photos.map((p, i) => (
               <View key={i} style={s.thumbnailWrap}>
@@ -392,7 +461,7 @@ export default function InspectionScreen({ navigation }: Props) {
             ))}
           </View>
 
-          {(productName || batchNumber || activeIngredient || dosageStrength || manufacturer) && (
+          {!isSubjectError && (productName || batchNumber || activeIngredient || dosageStrength || manufacturer) && (
             <View style={s.metaSummary}>
               {productName ? <Text style={s.metaSummaryText}>Producto: {productName}</Text> : null}
               {activeIngredient ? <Text style={s.metaSummaryText}>Ingrediente: {activeIngredient}</Text> : null}
@@ -402,41 +471,60 @@ export default function InspectionScreen({ navigation }: Props) {
             </View>
           )}
 
-          <ResultCard title="Dimensiones" status={analyzedResult.dimensions.status}>
-            <Text style={s.resultText}>Ancho: {analyzedResult.dimensions.estimatedWidth} cm</Text>
-            <Text style={s.resultText}>Alto: {analyzedResult.dimensions.estimatedHeight} cm</Text>
-          </ResultCard>
+          {!isSubjectError && (
+            <>
+              <ResultCard title="Dimensiones" status={analyzedResult.dimensions.status}>
+                <Text style={s.resultText}>Ancho: {analyzedResult.dimensions.estimatedWidth} cm</Text>
+                <Text style={s.resultText}>Alto: {analyzedResult.dimensions.estimatedHeight} cm</Text>
+              </ResultCard>
 
-          <ResultCard title="Defectos Visuales" status={analyzedResult.defects.status}>
-            {analyzedResult.defects.hasDefects ? (
+              <ResultCard title="Defectos Visuales" status={analyzedResult.defects.status}>
+                {analyzedResult.defects.hasDefects ? (
+                  <Text style={s.resultText}>
+                    Se detectaron {analyzedResult.defects.defectCount} defecto(s): {analyzedResult.defects.defectTypes.join(', ')}
+                  </Text>
+                ) : (
+                  <Text style={s.resultText}>No se detectaron defectos visibles</Text>
+                )}
+              </ResultCard>
+
+              <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
+                <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor}</Text>
+                <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
+              </ResultCard>
+
+              <ResultCard title="Integridad del Sello" status={analyzedResult.seal.status}>
+                <Text style={s.resultText}>Sello: {analyzedResult.seal.sealIntact ? 'Intacto ✓' : 'Posible daño ✗'}</Text>
+                <Text style={s.resultText}>Confianza: {(analyzedResult.seal.confidence * 100).toFixed(0)}%</Text>
+              </ResultCard>
+
+              <ResultCard title="Código de Barras" status={analyzedResult.barcode.status}>
+                {analyzedResult.barcode.detected ? (
+                  <Text style={s.resultText}>Tipo: {analyzedResult.barcode.type ?? 'N/A'} - Dato: {analyzedResult.barcode.data ?? 'N/A'}</Text>
+                ) : (
+                  <Text style={s.resultText}>No se detectó código de barras</Text>
+                )}
+              </ResultCard>
+            </>
+          )}
+
+          <ResultCard title="Tipo de Sujeto" status={analyzedResult.subjectType.status}>
+            <Text style={s.resultText}>{analyzedResult.subjectType.label}</Text>
+            <Text style={s.resultText}>Confianza: {analyzedResult.subjectType.confidence}%</Text>
+            {analyzedResult.subjectType.textRegionCount > 0 && (
               <Text style={s.resultText}>
-                Se detectaron {analyzedResult.defects.defectCount} defecto(s): {analyzedResult.defects.defectTypes.join(', ')}
+                {analyzedResult.subjectType.textRegionCount} área(s) con texto detectada(s)
               </Text>
-            ) : (
-              <Text style={s.resultText}>No se detectaron defectos visibles</Text>
+            )}
+            {!analyzedResult.subjectType.isMedication && analyzedResult.subjectType.status === 'error' && (
+              <Text style={[s.resultText, { color: theme.error, marginTop: 4 }]}>
+                No es un empaque de {industry.productLabel.toLowerCase()} válido
+              </Text>
             )}
           </ResultCard>
 
-          <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
-            <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor}</Text>
-            <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
-          </ResultCard>
-
-          <ResultCard title="Integridad del Sello" status={analyzedResult.seal.status}>
-            <Text style={s.resultText}>Sello: {analyzedResult.seal.sealIntact ? 'Intacto ✓' : 'Posible daño ✗'}</Text>
-            <Text style={s.resultText}>Confianza: {(analyzedResult.seal.confidence * 100).toFixed(0)}%</Text>
-          </ResultCard>
-
-          <ResultCard title="Código de Barras" status={analyzedResult.barcode.status}>
-            {analyzedResult.barcode.detected ? (
-              <Text style={s.resultText}>Tipo: {analyzedResult.barcode.type ?? 'N/A'} - Dato: {analyzedResult.barcode.data ?? 'N/A'}</Text>
-            ) : (
-              <Text style={s.resultText}>No se detectó código de barras</Text>
-            )}
-          </ResultCard>
-
-          {!savedInspectionId ? (
-            <TouchableOpacity style={s.saveButton} onPress={handleSaveInspection}>
+          {!isSubjectError && (!savedInspectionId ? (
+            <TouchableOpacity style={s.saveButton} onPress={handleSaveInspection} activeOpacity={0.7}>
               <MaterialIcons name="save" size={20} color="#fff" />
               <Text style={s.saveButtonText}>Guardar Inspección</Text>
             </TouchableOpacity>
@@ -445,8 +533,8 @@ export default function InspectionScreen({ navigation }: Props) {
               <MaterialIcons name="check-circle" size={20} color="#fff" />
               <Text style={s.saveButtonText}>Guardado ✓</Text>
             </View>
-          )}
-          <TouchableOpacity style={s.newInspectionButton} onPress={resetInspection}>
+          ))}
+          <TouchableOpacity style={s.newInspectionButton} onPress={resetInspection} activeOpacity={0.7}>
             <MaterialIcons name="camera-alt" size={20} color="#fff" />
             <Text style={s.newInspectionText}>Nueva Inspección</Text>
           </TouchableOpacity>
@@ -456,13 +544,13 @@ export default function InspectionScreen({ navigation }: Props) {
   }
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={[s.container, { backgroundColor: '#000' }]}>
       <View style={s.header}>
         <TouchableOpacity onPress={() => photos.length > 0 ? resetInspection() : navigation.goBack()}>
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
         <View style={s.headerCenter}>
-          <Text style={s.headerTitle}>PharmaPack Inspect</Text>
+          <Text style={s.headerTitle}>{industry.brandName}</Text>
           <Text style={s.headerSubtitle}>Fotos del empaque</Text>
         </View>
         <TouchableOpacity onPress={() => navigation.navigate('Settings')}>
@@ -506,7 +594,7 @@ export default function InspectionScreen({ navigation }: Props) {
 
       <TouchableOpacity style={s.medToggle} onPress={() => setShowMedFields(!showMedFields)}>
         <MaterialIcons name={showMedFields ? 'expand-less' : 'expand-more'} size={20} color={theme.primary} />
-        <Text style={s.medToggleText}>Datos del medicamento</Text>
+        <Text style={s.medToggleText}>Datos del {industry.productLabel.toLowerCase()}</Text>
         <Text style={s.medToggleHint}>
           {showMedFields ? 'ocultar' : productName || batchNumber ? '✓ datos ingresados' : 'opcional'}
         </Text>
@@ -515,19 +603,19 @@ export default function InspectionScreen({ navigation }: Props) {
       {showMedFields && (
         <ScrollView style={s.medFieldsPanel} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           <TextInput style={s.medInput} placeholder="Nombre del producto" placeholderTextColor={theme.textSecondary} value={productName} onChangeText={setProductName} />
-          <TextInput style={s.medInput} placeholder="Ingrediente activo" placeholderTextColor={theme.textSecondary} value={activeIngredient} onChangeText={setActiveIngredient} />
+          <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('activeIngredient')} placeholderTextColor={theme.textSecondary} value={activeIngredient} onChangeText={setActiveIngredient} />
           <View style={s.medRow}>
-            <TextInput style={[s.medInput, s.medInputHalf]} placeholder="Dosis (ej. 500mg)" placeholderTextColor={theme.textSecondary} value={dosageStrength} onChangeText={setDosageStrength} />
-            <TextInput style={[s.medInput, s.medInputHalf]} placeholder="Forma farmacéutica" placeholderTextColor={theme.textSecondary} value={dosageForm} onChangeText={setDosageForm} />
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('dosageStrength')} placeholderTextColor={theme.textSecondary} value={dosageStrength} onChangeText={setDosageStrength} />
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('dosageForm')} placeholderTextColor={theme.textSecondary} value={dosageForm} onChangeText={setDosageForm} />
           </View>
           <TextInput style={s.medInput} placeholder="Número de lote" placeholderTextColor={theme.textSecondary} value={batchNumber} onChangeText={setBatchNumber} />
-          <TextInput style={s.medInput} placeholder="Fabricante / Laboratorio" placeholderTextColor={theme.textSecondary} value={manufacturer} onChangeText={setManufacturer} />
+          <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('manufacturer')} placeholderTextColor={theme.textSecondary} value={manufacturer} onChangeText={setManufacturer} />
           <View style={s.medRow}>
-            <TextInput style={[s.medInput, s.medInputHalf]} placeholder="Fecha de vencimiento" placeholderTextColor={theme.textSecondary} value={expirationDate} onChangeText={setExpirationDate} />
-            <TextInput style={[s.medInput, s.medInputHalf]} placeholder="GTIN" placeholderTextColor={theme.textSecondary} value={gtin} onChangeText={setGtin} />
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('expirationDate')} placeholderTextColor={theme.textSecondary} value={expirationDate} onChangeText={setExpirationDate} />
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('gtin')} placeholderTextColor={theme.textSecondary} value={gtin} onChangeText={setGtin} />
           </View>
-          <TextInput style={s.medInput} placeholder="Registro sanitario" placeholderTextColor={theme.textSecondary} value={registrationNumber} onChangeText={setRegistrationNumber} />
-          <TextInput style={s.medInput} placeholder="Condiciones de almacenamiento" placeholderTextColor={theme.textSecondary} value={storageConditions} onChangeText={setStorageConditions} />
+          <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('registrationNumber')} placeholderTextColor={theme.textSecondary} value={registrationNumber} onChangeText={setRegistrationNumber} />
+          <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('storageConditions')} placeholderTextColor={theme.textSecondary} value={storageConditions} onChangeText={setStorageConditions} />
           <TextInput style={[s.medInput, s.medInputMultiline]} placeholder="Notas (opcional)" placeholderTextColor={theme.textSecondary} value={notes} onChangeText={setNotes} multiline numberOfLines={2} />
         </ScrollView>
       )}
@@ -537,6 +625,7 @@ export default function InspectionScreen({ navigation }: Props) {
           ref={cameraRef}
           style={s.camera}
           facing={facing}
+          flash="off"
           autofocus="on"
           onBarcodeScanned={handleBarcodeScanned}
           barcodeScannerSettings={{
@@ -665,7 +754,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>['theme']) => StyleSheet.c
   medInputMultiline: { minHeight: 44, textAlignVertical: 'top' },
   metaSummary: { gap: 2, marginBottom: 12, paddingHorizontal: 4 },
   metaSummaryText: { fontSize: 12, color: theme.textSecondary, lineHeight: 16 },
-  cameraContainer: { flex: 1 },
+  cameraContainer: { flex: 1, backgroundColor: '#000' },
   camera: { flex: 1 },
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scanFrame: {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
 import * as LocalAuthentication from 'expo-local-authentication';
 import { getPreference } from '../database';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useIndustry } from '../context/IndustryContext';
 import { useTheme } from '../context/ThemeContext';
 
 const MAX_ATTEMPTS = 5;
@@ -15,6 +16,7 @@ const LOCKOUT_DURATION = 30 * 1000;
 
 export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
   const { theme } = useTheme();
+  const { industry } = useIndustry();
   const [pin, setPin] = useState('');
   const [storedPin, setStoredPin] = useState<string | null>(null);
   const [biometricEnabled, setBiometricEnabled] = useState(false);
@@ -23,15 +25,13 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
   const [attempts, setAttempts] = useState(0);
   const [lockedUntil, setLockedUntil] = useState(0);
   const [countdown, setCountdown] = useState(0);
-  const submitTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isLocked = Date.now() < lockedUntil;
+  const hasPin = storedPin !== null;
+  const onlyBiometric = !hasPin && biometricAvailable && biometricEnabled;
 
   useEffect(() => {
     loadSettings();
-    return () => {
-      if (submitTimeout.current) clearTimeout(submitTimeout.current);
-    };
   }, []);
 
   useEffect(() => {
@@ -64,31 +64,23 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
       const compatible = await LocalAuthentication.hasHardwareAsync();
       const enrolled = await LocalAuthentication.isEnrolledAsync();
       setBiometricAvailable(compatible && enrolled);
-
-      if (bioValue === 'true' && compatible && enrolled) {
-        authenticateBiometric();
-      }
-    } catch {
-      console.error('Error al cargar configuración de bloqueo');
-    }
+    } catch {} // silently fail on settings load
   }
 
   async function authenticateBiometric() {
     try {
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: 'Desbloquear PharmaPack',
+        promptMessage: `Desbloquear ${industry.brandName}`,
         fallbackLabel: 'Usar PIN',
       });
       if (result.success) {
         onUnlock();
       }
-    } catch {
-      console.error('Error al autenticar con huella');
-    }
+    } catch {} // silently fail on auth
   }
 
-  function handlePinSubmit() {
-    if (pin === storedPin) {
+  function handlePinSubmit(submittedPin: string) {
+    if (submittedPin === storedPin) {
       setAttempts(0);
       onUnlock();
     } else {
@@ -112,7 +104,7 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
       const newPin = pin + digit;
       setPin(newPin);
       if (newPin.length === 4) {
-        submitTimeout.current = setTimeout(() => handlePinSubmit(), 100);
+        handlePinSubmit(newPin);
       }
     }
   }
@@ -125,13 +117,17 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
         <MaterialIcons name="lock" size={48} color={theme.primary} />
       </View>
       <Text style={s.title}>
-        {isLocked ? 'Demasiados intentos' : 'Ingresa tu PIN'}
+        {isLocked ? 'Demasiados intentos' : onlyBiometric ? 'Verificación' : 'Ingresa tu PIN'}
       </Text>
 
-      {biometricAvailable && biometricEnabled && storedPin && !isLocked && (
-        <TouchableOpacity style={s.bioButton} onPress={authenticateBiometric}>
-          <MaterialIcons name="fingerprint" size={32} color={theme.primary} />
-          <Text style={s.bioText}>Huella digital</Text>
+      {!isLocked && biometricAvailable && biometricEnabled && (
+        <TouchableOpacity
+          style={[s.bioButton, onlyBiometric && s.bioButtonLarge]}
+          onPress={authenticateBiometric}
+          activeOpacity={0.7}
+        >
+          <MaterialIcons name="fingerprint" size={onlyBiometric ? 48 : 32} color={theme.primary} />
+          <Text style={s.bioText}>{onlyBiometric ? 'Toca para usar huella digital' : 'Huella digital'}</Text>
         </TouchableOpacity>
       )}
 
@@ -139,7 +135,7 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
         <Text style={s.lockoutText}>
           Espera {countdown} segundos e intenta de nuevo
         </Text>
-      ) : (
+      ) : onlyBiometric ? null : (
         <>
           <View style={s.dots}>
             {[0, 1, 2, 3].map((i) => (
@@ -161,6 +157,7 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }) {
                     key={i}
                     style={s.key}
                     onPress={() => handlePinPress(digit)}
+                    activeOpacity={0.7}
                   >
                     <Text style={s.keyText}>{digit}</Text>
                   </TouchableOpacity>
@@ -202,6 +199,14 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       alignItems: 'center',
       marginBottom: 24,
       padding: 12,
+    },
+    bioButtonLarge: {
+      backgroundColor: theme.surface,
+      borderRadius: 16,
+      padding: 32,
+      borderWidth: 2,
+      borderColor: theme.primary,
+      marginBottom: 32,
     },
     bioText: {
       fontSize: 14,

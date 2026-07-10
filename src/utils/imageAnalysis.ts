@@ -4,6 +4,10 @@ import {
   analyzeColor,
   analyzeDefects,
   analyzeSeal,
+  analyzeSubjectType,
+  SubjectAnalysis,
+  SubjectLabels,
+  DEFAULT_SUBJECT_LABELS,
 } from './analysisEngine';
 
 export interface InspectionResult {
@@ -35,6 +39,7 @@ export interface InspectionResult {
     type: string | null;
     status: 'ok' | 'warning' | 'error';
   };
+  subjectType: SubjectAnalysis;
   overallStatus: 'ok' | 'warning' | 'error';
 }
 
@@ -82,23 +87,33 @@ async function performAnalysis(base64Jpeg: string) {
 
   return {
     needsFallback: false as const,
+    decoded: decoded.data,
+    decodedWidth: decoded.width,
+    decodedHeight: decoded.height,
     color: analyzeColor(decoded.data, decoded.width, decoded.height),
     defects: analyzeDefects(decoded.data, decoded.width, decoded.height),
     seal: analyzeSeal(decoded.data, decoded.width, decoded.height),
   };
 }
 
+const __DEV__ = true; // replaced by Metro bundler in production
+
 export async function analyzeImage(
   imageUri: string,
   width: number,
   height: number,
-  base64Data?: string
+  base64Data?: string,
+  subjectLabels: SubjectLabels = DEFAULT_SUBJECT_LABELS,
+  industryId?: string
 ): Promise<InspectionResult> {
+  const threshold = industryId === 'pharmacy' ? 75 : 65;
   const dimensionsResult = analyzeDimensions(width, height);
 
   let defectsResult: InspectionResult['defects'];
   let colorResult: InspectionResult['color'];
   let sealResult: InspectionResult['seal'];
+
+  let subjectResult: SubjectAnalysis;
 
   if (base64Data) {
     try {
@@ -111,32 +126,37 @@ export async function analyzeImage(
       if (resized.base64) {
         const analysis = await performAnalysis(resized.base64);
         if (analysis.needsFallback) {
-          console.warn('Image analysis fell back to defaults (decoder failed)');
+          if (__DEV__) console.warn('Image analysis fell back to defaults (decoder failed)');
           colorResult = fallbackColor();
           defectsResult = fallbackDefects();
           sealResult = fallbackSeal();
+          subjectResult = fallbackSubject();
         } else {
           colorResult = analysis.color;
           defectsResult = analysis.defects;
           sealResult = analysis.seal;
+          subjectResult = analyzeSubjectType(analysis.decoded, analysis.decodedWidth, analysis.decodedHeight, subjectLabels, threshold);
         }
       } else {
-        console.warn('Image analysis fell back: no base64 after resize');
+        if (__DEV__) console.warn('Image analysis fell back: no base64 after resize');
         colorResult = fallbackColor();
         defectsResult = fallbackDefects();
         sealResult = fallbackSeal();
+        subjectResult = fallbackSubject();
       }
     } catch (e) {
-      console.warn('Image analysis fell back due to error:', e);
+      if (__DEV__) console.warn('Image analysis fell back due to error:', e);
       colorResult = fallbackColor();
       defectsResult = fallbackDefects();
       sealResult = fallbackSeal();
+      subjectResult = fallbackSubject();
     }
   } else {
-    console.warn('Image analysis fell back: no base64 data provided');
+    if (__DEV__) console.warn('Image analysis fell back: no base64 data provided');
     colorResult = fallbackColor();
     defectsResult = fallbackDefects();
     sealResult = fallbackSeal();
+    subjectResult = fallbackSubject();
   }
 
   const statuses = [
@@ -144,6 +164,7 @@ export async function analyzeImage(
     defectsResult.status,
     colorResult.status,
     sealResult.status,
+    subjectResult.status,
   ];
 
   const overallStatus = statuses.includes('error')
@@ -163,6 +184,7 @@ export async function analyzeImage(
       type: null,
       status: 'ok',
     },
+    subjectType: subjectResult,
     overallStatus,
   };
 }
@@ -209,6 +231,17 @@ function fallbackSeal(): InspectionResult['seal'] {
   return {
     sealIntact: false,
     confidence: 0,
+    status: 'error',
+  };
+}
+
+function fallbackSubject(): SubjectAnalysis {
+  return {
+    isMedication: false,
+    confidence: 0,
+    label: 'No se pudo analizar la imagen',
+    hasTextRegions: false,
+    textRegionCount: 0,
     status: 'error',
   };
 }

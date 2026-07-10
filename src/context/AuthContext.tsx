@@ -16,6 +16,8 @@ export interface User {
   profilePhoto: string | null;
   createdAt: number;
   tutorialCompleted: boolean;
+  accountType: 'personal' | 'empresa';
+  needsSubscription?: boolean;
 }
 
 interface AuthContextType {
@@ -24,13 +26,14 @@ interface AuthContextType {
   isFirstLaunch: boolean;
   tutorialSkipped: boolean;
   login: (email: string, password: string) => Promise<string | null>;
-  register: (username: string, email: string, password: string) => Promise<string | null>;
+  register: (username: string, email: string, password: string, accountType?: 'personal' | 'empresa') => Promise<string | null>;
   logout: () => Promise<void>;
   updateProfile: (updates: Partial<User>) => Promise<void>;
   completeTutorial: () => Promise<void>;
   dismissTutorial: () => void;
   deleteAccount: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
+  biometricLogin: () => Promise<string | null>;
   inspectionCount: number;
   refreshInspectionCount: () => Promise<void>;
 }
@@ -44,7 +47,17 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 }
 
-function toUser(stored: DB.StoredUser): User {
+async function checkNeedsSubscription(userId: string, accountType: string): Promise<boolean> {
+  if (accountType !== 'empresa') return false;
+  try {
+    const sub = await DB.getSubscription(userId);
+    return !sub;
+  } catch {
+    return true;
+  }
+}
+
+async function toUser(stored: DB.StoredUser): Promise<User> {
   return {
     id: stored.id,
     username: stored.username,
@@ -52,6 +65,8 @@ function toUser(stored: DB.StoredUser): User {
     profilePhoto: stored.profile_photo,
     createdAt: stored.created_at,
     tutorialCompleted: stored.tutorial_completed === 1,
+    accountType: stored.account_type === 'empresa' ? 'empresa' : 'personal',
+    needsSubscription: await checkNeedsSubscription(stored.id, stored.account_type),
   };
 }
 
@@ -78,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (userId) {
         const stored = await DB.findUserById(userId);
         if (stored) {
-          const userData = toUser(stored);
+          const userData = await toUser(stored);
           setUser(userData);
           await DB.savePreference(PREF_CURRENT_USER, userData.id);
         } else {
@@ -94,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function refreshInspectionCount() {
     if (!user) return;
-    const history = await DB.getInspectionHistory(user.id, 9999);
+    const history = await DB.getInspectionHistory(user.id, 9999, true);
     setInspectionCount(history.length);
   }
 
@@ -110,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const valid = await verifyPassword(password, found.password);
       if (!valid) return 'Contraseña incorrecta';
 
-      const userData = toUser(found);
+      const userData = await toUser(found);
       setUser(userData);
       await DB.savePreference(PREF_CURRENT_USER, userData.id);
       return null;
@@ -121,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (username: string, email: string, password: string): Promise<string | null> => {
+    async (username: string, email: string, password: string, accountType: 'personal' | 'empresa' = 'personal'): Promise<string | null> => {
       try {
         const emailLower = email.toLowerCase();
         const usernameLower = username.toLowerCase();
@@ -134,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const id = generateId();
         const hashed = await hashPassword(password);
-        await DB.createUser(id, usernameLower, emailLower, hashed);
+        await DB.createUser(id, usernameLower, emailLower, hashed, accountType);
 
         const userData: User = {
           id,
@@ -143,6 +158,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           profilePhoto: null,
           createdAt: Date.now(),
           tutorialCompleted: false,
+          accountType,
+          needsSubscription: accountType === 'empresa',
         };
 
         setUser(userData);
@@ -155,6 +172,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     []
   );
+
+  const biometricLogin = useCallback(async (): Promise<string | null> => {
+    try {
+      const userId = await DB.getPreference('biometric_user_id');
+      if (!userId) return 'No hay usuario configurado para inicio biométrico';
+
+      const stored = await DB.findUserById(userId);
+      if (!stored) return 'Usuario no encontrado';
+
+      const userData = await toUser(stored);
+      setUser(userData);
+      await DB.savePreference(PREF_CURRENT_USER, userData.id);
+      return null;
+    } catch {
+      return 'Error al iniciar sesión con huella';
+    }
+  }, []);
 
   const logout = useCallback(async () => {
     setUser(null);
@@ -173,12 +207,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: string;
         profile_photo: string | null;
         tutorial_completed: number;
+        account_type: string;
       }> = {};
       if (updates.username !== undefined) dbUpdates.username = updates.username;
       if (updates.email !== undefined) dbUpdates.email = updates.email;
       if (updates.profilePhoto !== undefined) dbUpdates.profile_photo = updates.profilePhoto;
       if (updates.tutorialCompleted !== undefined)
         dbUpdates.tutorial_completed = updates.tutorialCompleted ? 1 : 0;
+      if (updates.accountType !== undefined) dbUpdates.account_type = updates.accountType;
 
       await DB.updateUser(user.id, dbUpdates);
     },
@@ -230,6 +266,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         dismissTutorial,
         deleteAccount,
         changePassword,
+        biometricLogin,
         inspectionCount,
         refreshInspectionCount,
       }}

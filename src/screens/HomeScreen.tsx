@@ -1,6 +1,7 @@
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useIndustry } from '../context/IndustryContext';
 import { useAuth } from '../context/AuthContext';
 import { hexToRgba } from '../utils/colorUtils';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -26,6 +27,13 @@ const MENU_ITEMS = [
     colorKey: 'success' as const,
   },
   {
+    icon: 'chat' as const,
+    title: 'Chat',
+    description: 'Comparte resultados y mensajes',
+    screen: 'Chat' as const,
+    colorKey: 'primary' as const,
+  },
+  {
     icon: 'settings' as const,
     title: 'Ajustes',
     description: 'Personaliza tu experiencia',
@@ -39,45 +47,70 @@ const MENU_ITEMS = [
     screen: 'Tutorial' as const,
     colorKey: 'textSecondary' as const,
   },
+  {
+    icon: 'bar-chart' as const,
+    title: 'Estadísticas',
+    description: 'Métricas de calidad',
+    screen: 'Stats' as const,
+    colorKey: 'primary' as const,
+    empresaOnly: true,
+  },
 ];
+
+function chunkArray<T>(arr: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) {
+    result.push(arr.slice(i, i + size));
+  }
+  return result;
+}
 
 export default function HomeScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const { user, inspectionCount } = useAuth();
+  const { industry } = useIndustry();
   const s = makeStyles(theme);
+  const visibleItems = MENU_ITEMS.filter(
+    (item) => !item.empresaOnly || user?.accountType === 'empresa'
+  );
+  const rows = chunkArray(visibleItems, 2);
 
   return (
-    <View style={s.container}>
+    <ScrollView style={s.container} contentContainerStyle={s.contentContainer}>
       <View style={s.header}>
         <View style={s.avatarCircle}>
           {user?.profilePhoto ? (
             <Image source={{ uri: user.profilePhoto }} style={s.avatarImage} />
           ) : (
-            <MaterialIcons name="medication" size={36} color={theme.primary} />
+            <MaterialIcons name={industry.avatarIcon as any} size={36} color={theme.primary} />
           )}
         </View>
-        <Text style={s.welcome}>Bienvenido, {user?.username}</Text>
+        <Text style={s.welcome}>{industry.welcomeMessage}, {user?.username}</Text>
         <Text style={s.subtitle}>
           {inspectionCount} inspección{inspectionCount !== 1 ? 'es' : ''} realizada{inspectionCount !== 1 ? 's' : ''}
         </Text>
       </View>
 
       <View style={s.menuGrid}>
-        {MENU_ITEMS.map((item) => (
-          <TouchableOpacity
-            key={item.screen}
-            style={s.menuCard}
-            onPress={() => navigation.navigate(item.screen)}
-          >
-            <View style={[s.iconCircle, { backgroundColor: hexToRgba(theme[item.colorKey], 0.12) }]}>
-              <MaterialIcons name={item.icon} size={32} color={theme[item.colorKey]} />
-            </View>
-            <Text style={s.menuTitle}>{item.title}</Text>
-            <Text style={s.menuDesc}>{item.description}</Text>
-          </TouchableOpacity>
+        {rows.map((row, rowIndex) => (
+          <View key={rowIndex} style={s.menuRow}>
+            {row.map((item) => (
+              <TouchableOpacity
+                key={item.screen}
+                style={s.menuCard}
+                onPress={() => navigation.navigate(item.screen)}
+              >
+                <View style={[s.iconCircle, { backgroundColor: hexToRgba(theme[item.colorKey], 0.12) }]}>
+                  <MaterialIcons name={item.icon} size={32} color={theme[item.colorKey]} />
+                </View>
+                <Text style={s.menuTitle}>{item.title}</Text>
+                <Text style={s.menuDesc}>{item.description}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         ))}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -86,6 +119,9 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
     container: {
       flex: 1,
       backgroundColor: theme.background,
+    },
+    contentContainer: {
+      paddingBottom: 32,
     },
     header: {
       alignItems: 'center',
@@ -121,13 +157,15 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       marginTop: 4,
     },
     menuGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
       padding: 16,
-      gap: 16,
+    },
+    menuRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 16,
     },
     menuCard: {
-      width: '46%',
+      width: '48%',
       backgroundColor: theme.surface,
       borderRadius: 16,
       padding: 20,
