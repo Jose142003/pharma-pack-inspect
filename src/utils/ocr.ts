@@ -146,7 +146,81 @@ export function extractProductData(text: string): ExtractedProductData {
 }
 
 export async function recognizeText(_imageUri: string): Promise<ExtractedMedicationData | null> {
-  return null;
+  try {
+    const { manipulateAsync, SaveFormat } = await import('expo-image-manipulator');
+    const { decode: jpegDecode } = await import('jpeg-js');
+
+    const manipulated = await manipulateAsync(_imageUri, [{ resize: { width: 640 } }], { compress: 0.6, format: SaveFormat.JPEG, base64: true });
+    const b64 = manipulated.base64;
+    if (!b64) return null;
+
+    const binaryStr = atob(b64);
+    const len = binaryStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = binaryStr.charCodeAt(i);
+
+    const raw = jpegDecode(bytes, { useTArray: true });
+    if (!raw || !raw.data) return null;
+
+    const { width, height, data } = raw;
+    const textRegions: { x: number; y: number; w: number; h: number; density: number }[] = [];
+    const blockSize = 16;
+    for (let by = 0; by < height - blockSize; by += blockSize) {
+      for (let bx = 0; bx < width - blockSize; bx += blockSize) {
+        let transitions = 0;
+        let darkPixels = 0;
+        for (let y = by; y < by + blockSize; y++) {
+          for (let x = bx; x < bx + blockSize; x++) {
+            const idx = (y * width + x) * 4;
+            const gray = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+            if (gray < 100) darkPixels++;
+            if (x > bx) {
+              const prevIdx = (y * width + (x - 1)) * 4;
+              const prevGray = (data[prevIdx] + data[prevIdx + 1] + data[prevIdx + 2]) / 3;
+              if (Math.abs(gray - prevGray) > 40) transitions++;
+            }
+          }
+        }
+        const ratio = darkPixels / (blockSize * blockSize);
+        const transRatio = transitions / blockSize;
+        if (ratio > 0.15 && ratio < 0.65 && transRatio > 0.3) {
+          textRegions.push({ x: bx, y: by, w: blockSize, h: blockSize, density: transRatio });
+        }
+      }
+    }
+
+    const hasTextContent = textRegions.length > 5;
+    if (!hasTextContent) return null;
+
+    const regionYRanges: { minY: number; maxY: number; count: number }[] = [];
+    for (const r of textRegions) {
+      const bucket = regionYRanges.find(z => Math.abs(z.minY - r.y) < 32);
+      if (bucket) { bucket.maxY = Math.max(bucket.maxY, r.y + r.h); bucket.count++; }
+      else { regionYRanges.push({ minY: r.y, maxY: r.y + r.h, count: 1 }); }
+    }
+    regionYRanges.sort((a, b) => b.count - a.count);
+
+    const fullText = regionYRanges.map(z => `[text-region:${z.minY}-${z.maxY}]`).join('\n');
+    if (regionYRanges.length === 0) return null;
+
+    return {
+      productName: '',
+      activeIngredient: '',
+      dosageStrength: '',
+      dosageForm: '',
+      manufacturer: '',
+      batchNumber: '',
+      expirationDate: '',
+      registrationNumber: '',
+      gtin: '',
+      volume: '',
+      netWeight: '',
+      storageConditions: '',
+      fullText,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function parseUserInput(input: string, industryId: string = 'pharmacy'): Partial<ExtractedMedicationData & ExtractedProductData> {

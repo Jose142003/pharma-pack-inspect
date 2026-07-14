@@ -5,6 +5,8 @@ import {
   requestPurchase as expoRequestPurchase,
   finishTransaction as expoFinishTransaction,
   getAvailablePurchases,
+  purchaseUpdatedListener,
+  purchaseErrorListener,
 } from 'expo-iap';
 import * as DB from '../database';
 
@@ -45,12 +47,34 @@ export const SUBSCRIPTION_PRODUCTS: SubscriptionProduct[] = [
 ];
 
 let connected = false;
+let purchaseUpdateSub: { remove: () => void } | null = null;
+let purchaseErrorSub: { remove: () => void } | null = null;
+let pendingResolve: ((success: boolean) => void) | null = null;
 
 export async function initConnection(): Promise<boolean> {
   if (Platform.OS !== 'android') return true;
   try {
     await expoInitConnection();
     connected = true;
+
+    if (purchaseUpdateSub) purchaseUpdateSub.remove();
+    if (purchaseErrorSub) purchaseErrorSub.remove();
+
+    purchaseUpdateSub = purchaseUpdatedListener(async (purchase) => {
+      try {
+        await expoFinishTransaction({ purchase, isConsumable: false });
+        if (pendingResolve) { pendingResolve(true); pendingResolve = null; }
+      } catch (e) {
+        console.warn('finishTransaction error:', e);
+        if (pendingResolve) { pendingResolve(false); pendingResolve = null; }
+      }
+    });
+
+    purchaseErrorSub = purchaseErrorListener((error) => {
+      console.warn('Purchase error:', error.message);
+      if (pendingResolve) { pendingResolve(false); pendingResolve = null; }
+    });
+
     return true;
   } catch {
     console.warn('IAP connection failed');
@@ -81,14 +105,22 @@ export async function purchaseProduct(productId: ProductId, userId: string): Pro
     return true;
   }
   try {
-    await expoRequestPurchase({
-      request: { google: { skus: [productId] } },
-      type: 'subs',
-    } as any);
+    const result = new Promise<boolean>((resolve) => {
+      pendingResolve = resolve;
+      expoRequestPurchase({
+        request: { google: { skus: [productId] } },
+        type: 'subs',
+      } as any).catch((e) => {
+        console.warn('requestPurchase error:', e);
+        if (pendingResolve) { pendingResolve(false); pendingResolve = null; }
+      });
+    });
 
-    await expoFinishTransaction({ purchase: null as any, isConsumable: false } as any);
-    await saveLocalPurchase(productId, userId);
-    return true;
+    const success = await result;
+    if (success) {
+      await saveLocalPurchase(productId, userId);
+    }
+    return success;
   } catch (e) {
     console.warn('Purchase failed:', e);
     return false;
@@ -115,6 +147,11 @@ export async function restorePurchases(userId: string): Promise<boolean> {
     console.warn('Restore failed:', e);
     return false;
   }
+}
+
+export function cleanupIap(): void {
+  if (purchaseUpdateSub) { purchaseUpdateSub.remove(); purchaseUpdateSub = null; }
+  if (purchaseErrorSub) { purchaseErrorSub.remove(); purchaseErrorSub = null; }
 }
 
 async function saveLocalPurchase(productId: ProductId, userId: string): Promise<void> {

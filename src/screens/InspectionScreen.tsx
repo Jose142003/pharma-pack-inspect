@@ -350,13 +350,26 @@ export default function InspectionScreen({ navigation }: Props) {
       }
 
       setAnalyzedResult(finalResult);
+
+      if (!productName && !batchNumber && !manufacturer) {
+        setTimeout(() => {
+          Alert.alert(
+            'Extraer datos del empaque',
+            '¿Quieres pegar el texto del empaque para completar los datos del producto automáticamente?',
+            [
+              { text: 'Ahora no', style: 'cancel' },
+              { text: 'Sí, extraer texto', onPress: () => setShowTextInput(true) },
+            ]
+          );
+        }, 800);
+      }
     } catch (e) {
       console.error('Error en análisis:', e);
       Alert.alert('Error', 'No se pudo completar el análisis');
     } finally {
       setAnalyzing(false);
     }
-  }, [photos, industry]);
+  }, [photos, industry, productName, batchNumber, manufacturer]);
 
   const handleSaveInspection = useCallback(async () => {
     if (!user || !analyzedResult || photos.length === 0) return;

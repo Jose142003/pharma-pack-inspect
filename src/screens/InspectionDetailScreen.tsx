@@ -13,9 +13,11 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useIndustry } from '../context/IndustryContext';
+import { useAuth } from '../context/AuthContext';
 import { getDatabase } from '../database';
 import { ResultCard } from '../components/ResultCard';
 import { exportToTxt, exportToPdf, shareReport } from '../utils/exportReport';
+import { hasAccess } from '../utils/subscription';
 import { useRoute, RouteProp, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
@@ -69,9 +71,12 @@ export default function InspectionDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { theme } = useTheme();
   const { industry } = useIndustry();
+  const { user } = useAuth();
   const [inspection, setInspection] = useState<InspectionRow | null>(null);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
   const [exporting, setExporting] = useState<'txt' | 'pdf' | null>(null);
+
+  const canExport = user ? hasAccess(user.accountType, 'empresa') : false;
 
   useEffect(() => {
     loadInspection();
@@ -90,7 +95,19 @@ export default function InspectionDetailScreen() {
     }
   }
 
+  function showUpgradeAlert() {
+    Alert.alert(
+      'Función de Empresa',
+      'Exportar reportes y notas son funciones de cuenta Empresa. Actualiza tu cuenta para desbloquearlas.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Ver planes', onPress: () => navigation.navigate('Subscription') },
+      ]
+    );
+  }
+
   async function exportResult(format: 'txt' | 'pdf') {
+    if (!canExport) { showUpgradeAlert(); return; }
     if (!inspection || exporting) return;
     setExporting(format);
     try {
@@ -234,7 +251,7 @@ export default function InspectionDetailScreen() {
 
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
         <TouchableOpacity
-          style={[s.exportButton, { flex: 1 }, exporting && { opacity: 0.6 }]}
+          style={[s.exportButton, { flex: 1 }, (!canExport || exporting) && { opacity: 0.5 }]}
           onPress={() => exportResult('txt')}
           disabled={!!exporting}
           activeOpacity={0.7}
@@ -243,7 +260,7 @@ export default function InspectionDetailScreen() {
           <Text style={s.exportText}>{exporting === 'txt' ? '...' : 'TXT'}</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[s.exportButton, { flex: 1 }, exporting && { opacity: 0.6 }]}
+          style={[s.exportButton, { flex: 1 }, (!canExport || exporting) && { opacity: 0.5 }]}
           onPress={() => exportResult('pdf')}
           disabled={!!exporting}
           activeOpacity={0.7}
@@ -253,9 +270,18 @@ export default function InspectionDetailScreen() {
         </TouchableOpacity>
       </View>
 
+      {!canExport && (
+        <Text style={{ fontSize: 11, color: theme.textSecondary, textAlign: 'center', marginTop: 4 }}>
+          Función de cuenta Empresa
+        </Text>
+      )}
+
       <TouchableOpacity
         style={[s.chatButton]}
-        onPress={() => navigation.navigate('ChatReport', { inspectionId: inspection.id })}
+        onPress={() => {
+          if (!canExport) { showUpgradeAlert(); return; }
+          navigation.navigate('ChatReport', { inspectionId: inspection.id });
+        }}
         activeOpacity={0.7}
       >
         <MaterialIcons name="sticky-note-2" size={20} color="#fff" />
