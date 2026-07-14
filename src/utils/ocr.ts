@@ -163,18 +163,22 @@ export async function recognizeText(_imageUri: string): Promise<ExtractedMedicat
     if (!raw || !raw.data) return null;
 
     const { width, height, data } = raw;
-    const textRegions: { x: number; y: number; w: number; h: number; density: number }[] = [];
-    const blockSize = 16;
-    for (let by = 0; by < height - blockSize; by += blockSize) {
-      for (let bx = 0; bx < width - blockSize; bx += blockSize) {
+
+    const textGrid: boolean[][] = [];
+    const blockSize = 8;
+    const cols = Math.floor(width / blockSize);
+    const rows = Math.floor(height / blockSize);
+    for (let by = 0; by < rows; by++) {
+      textGrid[by] = [];
+      for (let bx = 0; bx < cols; bx++) {
         let transitions = 0;
         let darkPixels = 0;
-        for (let y = by; y < by + blockSize; y++) {
-          for (let x = bx; x < bx + blockSize; x++) {
+        for (let y = by * blockSize; y < (by + 1) * blockSize && y < height; y++) {
+          for (let x = bx * blockSize; x < (bx + 1) * blockSize && x < width; x++) {
             const idx = (y * width + x) * 4;
             const gray = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
             if (gray < 100) darkPixels++;
-            if (x > bx) {
+            if (x > bx * blockSize) {
               const prevIdx = (y * width + (x - 1)) * 4;
               const prevGray = (data[prevIdx] + data[prevIdx + 1] + data[prevIdx + 2]) / 3;
               if (Math.abs(gray - prevGray) > 40) transitions++;
@@ -183,25 +187,74 @@ export async function recognizeText(_imageUri: string): Promise<ExtractedMedicat
         }
         const ratio = darkPixels / (blockSize * blockSize);
         const transRatio = transitions / blockSize;
-        if (ratio > 0.15 && ratio < 0.65 && transRatio > 0.3) {
-          textRegions.push({ x: bx, y: by, w: blockSize, h: blockSize, density: transRatio });
+        textGrid[by][bx] = ratio > 0.12 && ratio < 0.7 && transRatio > 0.25;
+      }
+    }
+
+    const visited: boolean[][] = [];
+    for (let i = 0; i < rows; i++) { visited[i] = []; for (let j = 0; j < cols; j++) visited[i][j] = false; }
+
+    const textLines: { minY: number; maxY: number; minX: number; maxX: number; blocks: number }[] = [];
+    for (let by = 0; by < rows; by++) {
+      for (let bx = 0; bx < cols; bx++) {
+        if (textGrid[by][bx] && !visited[by][bx]) {
+          let minX = bx, maxX = bx, minY = by, maxY = by, count = 0;
+          const queue: [number, number][] = [[by, bx]];
+          visited[by][bx] = true;
+          while (queue.length > 0) {
+            const [cy, cx] = queue.shift()!;
+            count++;
+            minX = Math.min(minX, cx); maxX = Math.max(maxX, cx);
+            minY = Math.min(minY, cy); maxY = Math.max(maxY, cy);
+            for (const [dy, dx] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+              const ny = cy + dy, nx = cx + dx;
+              if (ny >= 0 && ny < rows && nx >= 0 && nx < cols && textGrid[ny][nx] && !visited[ny][nx]) {
+                visited[ny][nx] = true;
+                queue.push([ny, nx]);
+              }
+            }
+          }
+          if (count >= 3) {
+            textLines.push({
+              minY: minY * blockSize,
+              maxY: (maxY + 1) * blockSize,
+              minX: minX * blockSize,
+              maxX: (maxX + 1) * blockSize,
+              blocks: count,
+            });
+          }
         }
       }
     }
 
-    const hasTextContent = textRegions.length > 5;
-    if (!hasTextContent) return null;
+    if (textLines.length === 0) return null;
 
-    const regionYRanges: { minY: number; maxY: number; count: number }[] = [];
-    for (const r of textRegions) {
-      const bucket = regionYRanges.find(z => Math.abs(z.minY - r.y) < 32);
-      if (bucket) { bucket.maxY = Math.max(bucket.maxY, r.y + r.h); bucket.count++; }
-      else { regionYRanges.push({ minY: r.y, maxY: r.y + r.h, count: 1 }); }
+    textLines.sort((a, b) => a.minY - b.minY);
+
+    const mergedLines: typeof textLines = [];
+    for (const line of textLines) {
+      const last = mergedLines[mergedLines.length - 1];
+      if (last && Math.abs(last.maxY - line.minY) < 20 &&
+          Math.abs(last.minX - line.minX) < 60 &&
+          Math.abs((last.maxY - last.minY) - (line.maxY - line.minY)) < 12) {
+        last.minY = Math.min(last.minY, line.minY);
+        last.maxY = Math.max(last.maxY, line.maxY);
+        last.minX = Math.min(last.minX, line.minX);
+        last.maxX = Math.max(last.maxX, line.maxX);
+        last.blocks += line.blocks;
+      } else {
+        mergedLines.push({ ...line });
+      }
     }
-    regionYRanges.sort((a, b) => b.count - a.count);
 
-    const fullText = regionYRanges.map(z => `[text-region:${z.minY}-${z.maxY}]`).join('\n');
-    if (regionYRanges.length === 0) return null;
+    const lineCount = mergedLines.length;
+    const textDensity = mergedLines.reduce((s, l) => s + l.blocks, 0) / (lineCount || 1);
+
+    const fullText = mergedLines.map((l, i) =>
+      `[line-${i + 1}:y${l.minY}-${l.maxY}:w${l.maxX - l.minX}px]`
+    ).join('\n');
+
+    if (lineCount < 2) return null;
 
     return {
       productName: '',

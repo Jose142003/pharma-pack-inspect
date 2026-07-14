@@ -42,7 +42,8 @@
       "expo-image-picker",
       "expo-sharing",
       "expo-font",
-      "expo-iap"
+      "expo-iap",
+      "@sentry/react-native"
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
