@@ -1,5 +1,6 @@
 export interface ColorAnalysis {
   dominantColor: string;
+  dominantColorHex: string;
   colorConsistency: number;
   status: 'ok' | 'warning' | 'error';
 }
@@ -26,12 +27,12 @@ export interface AnalysisResult {
 function rgbToColorName(r: number, g: number, b: number): string {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
+  const avg = (r + g + b) / 3;
 
-  if (max < 40) return 'negro';
-  if (min > 210) return 'blanco';
+  if (max < 30) return 'negro';
+  if (min > 235 && max - min < 15) return 'blanco';
 
   const delta = max - min;
-  if (delta < 15) return 'gris';
 
   let hue = 0;
   if (max === r) {
@@ -41,20 +42,100 @@ function rgbToColorName(r: number, g: number, b: number): string {
   } else {
     hue = (r - g) / delta + 4;
   }
-
   hue = Math.round(hue * 60);
   if (hue < 0) hue += 360;
 
   const saturation = max === 0 ? 0 : delta / max;
+  const isLight = avg > 180;
+  const isDark = avg < 100;
+  const isMedium = !isLight && !isDark;
 
-  if (saturation < 0.2) return 'gris';
+  if (delta < 12) {
+    if (avg < 50) return 'negro';
+    if (avg < 100) return 'gris oscuro';
+    if (avg < 170) return 'gris';
+    if (avg < 220) return 'gris claro';
+    return 'blanco';
+  }
 
-  if (hue < 30) return 'rojo';
-  if (hue < 90) return 'amarillo';
-  if (hue < 150) return 'verde';
-  if (hue < 210) return 'cian';
-  if (hue < 270) return 'azul';
-  if (hue < 330) return 'magenta';
+  if (saturation < 0.12) {
+    if (avg < 80) return 'negro';
+    if (avg < 160) return 'gris';
+    return 'blanco';
+  }
+
+  if (saturation < 0.25) {
+    if (isLight && avg > 200) return 'crema';
+    if (isDark) return 'gris oscuro';
+    return 'gris';
+  }
+
+  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+  const isMetallic = saturation < 0.35 && brightness > 140 && brightness < 220;
+
+  if (hue < 8) {
+    if (isDark && saturation > 0.5) return 'marrón';
+    return 'rojo';
+  }
+  if (hue < 18) {
+    if (isDark && saturation > 0.4) return 'marrón';
+    if (saturation > 0.6) return 'rojo';
+    return 'rosa';
+  }
+  if (hue < 35) {
+    if (isDark && saturation < 0.5) return 'marrón';
+    if (isLight && saturation < 0.6) return 'crema';
+    return 'naranja';
+  }
+  if (hue < 48) {
+    if (isMetallic) return 'dorado';
+    if (isDark) return 'marrón';
+    if (isLight) return 'crema';
+    return 'amarillo';
+  }
+  if (hue < 65) {
+    if (isDark && saturation < 0.5) return 'oliva';
+    return 'amarillo';
+  }
+  if (hue < 80) {
+    if (isDark) return 'oliva';
+    return 'verde claro';
+  }
+  if (hue < 150) {
+    if (isDark) return 'verde oscuro';
+    if (isLight) return 'verde claro';
+    return 'verde';
+  }
+  if (hue < 170) {
+    if (isLight) return 'turquesa claro';
+    return 'turquesa';
+  }
+  if (hue < 195) {
+    if (isDark) return 'azul oscuro';
+    if (isLight) return 'celeste';
+    return 'cian';
+  }
+  if (hue < 230) {
+    if (isDark) return 'azul oscuro';
+    if (isLight) return 'azul claro';
+    return 'azul';
+  }
+  if (hue < 270) {
+    if (isDark) return 'azul marino';
+    if (isLight) return 'lavanda';
+    return 'azul';
+  }
+  if (hue < 300) {
+    if (isDark) return 'púrpura oscuro';
+    if (isLight) return 'lavanda';
+    return 'púrpura';
+  }
+  if (hue < 330) {
+    if (isDark) return 'magenta oscuro';
+    if (isLight) return 'rosa';
+    return 'magenta';
+  }
+  if (isDark && saturation > 0.4) return 'marrón';
   return 'rojo';
 }
 
@@ -111,6 +192,11 @@ export function analyzeColor(
 
   const dominantColor = rgbToColorName(avgR, avgG, avgB);
 
+  const hexR = Math.round(avgR).toString(16).padStart(2, '0');
+  const hexG = Math.round(avgG).toString(16).padStart(2, '0');
+  const hexB = Math.round(avgB).toString(16).padStart(2, '0');
+  const dominantColorHex = `#${hexR}${hexG}${hexB}`;
+
   let variance = 0;
   for (let i = 0; i < len; i += 4) {
     const dr = pixels[i] - avgR;
@@ -128,13 +214,14 @@ export function analyzeColor(
   if (rounded < 0.5) status = 'error';
   else if (rounded < 0.75) status = 'warning';
 
-  return { dominantColor, colorConsistency: rounded, status };
+  return { dominantColor, dominantColorHex, colorConsistency: rounded, status };
 }
 
 export function analyzeDefects(
   pixels: Uint8Array,
   width: number,
-  height: number
+  height: number,
+  industryId: string = 'general'
 ): DefectAnalysis {
   const totalPixels = width * height;
   const gray = new Uint8Array(totalPixels);
@@ -188,15 +275,35 @@ export function analyzeDefects(
   const edgeDensity = edgeCount / totalPixels;
   const defectTypes: string[] = [];
 
-  if (edgeDensity > 0.45) defectTypes.push('alta densidad de bordes - posible deterioro superficial');
-  else if (edgeDensity > 0.38) defectTypes.push('densidad de bordes elevada');
+  let edgeWarn = 0.45;
+  let edgeErr = 0.5;
+  let contrastWarn = 70;
+  let contrastErr = 80;
+  let edgeDetailWarn = 0.38;
 
-  if (stdDev > 70) defectTypes.push('contraste irregular');
+  if (industryId === 'pharmacy') {
+    edgeWarn = 0.35;
+    edgeErr = 0.42;
+    edgeDetailWarn = 0.3;
+    contrastWarn = 60;
+    contrastErr = 72;
+  } else if (industryId === 'markets') {
+    edgeWarn = 0.48;
+    edgeErr = 0.55;
+    edgeDetailWarn = 0.4;
+    contrastWarn = 75;
+    contrastErr = 85;
+  }
+
+  if (edgeDensity > edgeWarn) defectTypes.push('alta densidad de bordes - posible deterioro superficial');
+  else if (edgeDensity > edgeDetailWarn) defectTypes.push('densidad de bordes elevada');
+
+  if (stdDev > contrastWarn) defectTypes.push('contraste irregular');
 
   const hasDefects = defectTypes.length > 0;
   let status: 'ok' | 'warning' | 'error' = 'ok';
   if (hasDefects) {
-    status = edgeDensity > 0.5 || stdDev > 80 ? 'error' : 'warning';
+    status = edgeDensity > edgeErr || stdDev > contrastErr ? 'error' : 'warning';
   }
 
   return {
@@ -378,7 +485,8 @@ export function analyzeSubjectType(
 export function analyzeSeal(
   pixels: Uint8Array,
   width: number,
-  height: number
+  height: number,
+  industryId: string = 'general'
 ): SealAnalysis {
   const totalPixels = width * height;
   const gray = new Uint8Array(totalPixels);
@@ -388,8 +496,17 @@ export function analyzeSeal(
     gray[i] = (pixels[off] * 77 + pixels[off + 1] * 150 + pixels[off + 2] * 29) >> 8;
   }
 
-  const marginXRatio = 0.25;
-  const marginYRatio = 0.25;
+  let marginXRatio = 0.2;
+  let marginYRatio = 0.15;
+
+  if (industryId === 'pharmacy') {
+    marginXRatio = 0.25;
+    marginYRatio = 0.2;
+  } else if (industryId === 'markets') {
+    marginXRatio = 0.15;
+    marginYRatio = 0.12;
+  }
+
   const mx = Math.floor(width * marginXRatio);
   const my = Math.floor(height * marginYRatio);
 

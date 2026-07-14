@@ -84,6 +84,7 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
     },
     color: {
       dominantColor: results.map(r => r.color.dominantColor).filter((v, i, a) => a.indexOf(v) === i).join(', '),
+      dominantColorHex: results[0]?.color.dominantColorHex ?? '#000000',
       colorConsistency: +(results.reduce((sum, r) => sum + r.color.colorConsistency, 0) / results.length).toFixed(2),
       status: results.map(r => r.color.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
@@ -597,7 +598,10 @@ export default function InspectionScreen({ navigation }: Props) {
               </ResultCard>
 
               <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
-                <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                  <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: analyzedResult.color.dominantColorHex, borderWidth: 1, borderColor: theme.border, marginRight: 8 }} />
+                  <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor} ({analyzedResult.color.dominantColorHex})</Text>
+                </View>
                 <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
               </ResultCard>
 

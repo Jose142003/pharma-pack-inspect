@@ -25,6 +25,7 @@ export interface InspectionResult {
   };
   color: {
     dominantColor: string;
+    dominantColorHex: string;
     colorConsistency: number;
     status: 'ok' | 'warning' | 'error';
   };
@@ -67,7 +68,7 @@ function base64ToBytes(base64: string): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-async function performAnalysis(base64Jpeg: string) {
+async function performAnalysis(base64Jpeg: string, industryId?: string) {
   const bytes = base64ToBytes(base64Jpeg);
 
   let decoded: { data: Uint8Array; width: number; height: number };
@@ -91,8 +92,8 @@ async function performAnalysis(base64Jpeg: string) {
     decodedWidth: decoded.width,
     decodedHeight: decoded.height,
     color: analyzeColor(decoded.data, decoded.width, decoded.height),
-    defects: analyzeDefects(decoded.data, decoded.width, decoded.height),
-    seal: analyzeSeal(decoded.data, decoded.width, decoded.height),
+    defects: analyzeDefects(decoded.data, decoded.width, decoded.height, industryId),
+    seal: analyzeSeal(decoded.data, decoded.width, decoded.height, industryId),
   };
 }
 
@@ -124,7 +125,7 @@ export async function analyzeImage(
       );
 
       if (resized.base64) {
-        const analysis = await performAnalysis(resized.base64);
+        const analysis = await performAnalysis(resized.base64, industryId);
         if (analysis.needsFallback) {
           if (__DEV__) console.warn('Image analysis fell back to defaults (decoder failed)');
           colorResult = fallbackColor();
@@ -193,15 +194,27 @@ function analyzeDimensions(
   width: number,
   height: number
 ): InspectionResult['dimensions'] {
-  const pxPerCm = Math.sqrt(width * height) > 2000 ? 42 : 38;
+  let pxPerCm: number;
+  if (width > 3000 || height > 3000) {
+    pxPerCm = 52;
+  } else if (width > 2000 || height > 2000) {
+    pxPerCm = 46;
+  } else if (width > 1200 || height > 1200) {
+    pxPerCm = 42;
+  } else if (width > 600 || height > 600) {
+    pxPerCm = 38;
+  } else {
+    pxPerCm = 34;
+  }
+
   const estimatedWidthCm = +(width / pxPerCm).toFixed(1);
   const estimatedHeightCm = +(height / pxPerCm).toFixed(1);
 
   const isReasonable =
-    estimatedWidthCm >= 2 &&
-    estimatedWidthCm <= 30 &&
-    estimatedHeightCm >= 2 &&
-    estimatedHeightCm <= 40;
+    estimatedWidthCm >= 1 &&
+    estimatedWidthCm <= 50 &&
+    estimatedHeightCm >= 1 &&
+    estimatedHeightCm <= 60;
 
   return {
     estimatedWidth: estimatedWidthCm,
@@ -214,6 +227,7 @@ function analyzeDimensions(
 function fallbackColor(): InspectionResult['color'] {
   return {
     dominantColor: 'no analizado',
+    dominantColorHex: '#000000',
     colorConsistency: 0,
     status: 'error',
   };
