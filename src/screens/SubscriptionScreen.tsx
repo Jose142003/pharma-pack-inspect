@@ -22,7 +22,7 @@ const PLANS = SUBSCRIPTION_PRODUCTS.map((p) => ({
   features: [
     'Inspecciones ilimitadas',
     'Exportar a PDF',
-    'Chat en equipo',
+    'Notas y reportes',
     'Estadísticas de calidad',
     'Soporte prioritario',
   ],
@@ -122,8 +122,10 @@ export default function SubscriptionScreen({ onSubscribed }: Props) {
       await saveLocalSubscription(userId, selectedPlan, 'active', endDate);
       onSubscribedRef.current();
       if (navigation.canGoBack()) navigation.goBack();
-    } catch {
-      Alert.alert('Error', 'No se pudo procesar');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('handleLocalSubscribe error:', msg);
+      Alert.alert('Error', 'No se pudo procesar: ' + msg);
       setSubscribing(false);
     }
   }
@@ -165,10 +167,12 @@ export default function SubscriptionScreen({ onSubscribed }: Props) {
         'trial',
         Date.now() + 7 * 24 * 60 * 60 * 1000
       );
-      onSubscribed();
+      onSubscribedRef.current();
       if (navigation.canGoBack()) navigation.goBack();
-    } catch {
-      Alert.alert('Error', 'No se pudo procesar');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('handleSkip error:', msg);
+      Alert.alert('Error', 'No se pudo procesar: ' + msg);
       setSubscribing(false);
     }
   }

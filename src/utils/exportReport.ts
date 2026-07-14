@@ -54,7 +54,8 @@ export async function exportToTxt(
   industry: Industry
 ): Promise<string> {
   const date = new Date(inspection.created_at).toLocaleString('es-ES');
-  const defectTypesRaw = inspection.defect_types ? JSON.parse(inspection.defect_types) : [];
+  let defectTypesRaw: unknown = [];
+  try { defectTypesRaw = inspection.defect_types ? JSON.parse(inspection.defect_types) : []; } catch { defectTypesRaw = []; }
   const defectTypes = Array.isArray(defectTypesRaw) ? defectTypesRaw.join(', ') : 'N/A';
 
   const lines = [
@@ -105,7 +106,7 @@ export async function exportToTxt(
     inspection.notes || '',
   ];
 
-  const report = lines.filter(Boolean).join('\n');
+  const report = lines.join('\n');
   const file = new File(Paths.cache, `reporte-${inspection.id}.txt`);
   file.write(report);
   return file.uri;
@@ -116,7 +117,8 @@ export async function exportToPdf(
   industry: Industry
 ): Promise<string> {
   const date = new Date(inspection.created_at).toLocaleString('es-ES');
-  const defectTypesRaw = inspection.defect_types ? JSON.parse(inspection.defect_types) : [];
+  let defectTypesRaw: unknown = [];
+  try { defectTypesRaw = inspection.defect_types ? JSON.parse(inspection.defect_types) : []; } catch { defectTypesRaw = []; }
   const defectTypes = Array.isArray(defectTypesRaw) ? defectTypesRaw.join(', ') : 'N/A';
 
   const html = `

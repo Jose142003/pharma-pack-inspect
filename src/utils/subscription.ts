@@ -15,9 +15,9 @@ export const PAID_FEATURES: Feature[] = [
     requiredType: 'empresa',
   },
   {
-    key: 'team_chat',
-    label: 'Chat en equipo',
-    description: 'Compartir resultados con tu equipo',
+    key: 'team_notes',
+    label: 'Notas y reportes',
+    description: 'Guardar y compartir resultados con tu equipo',
     requiredType: 'empresa',
   },
   {

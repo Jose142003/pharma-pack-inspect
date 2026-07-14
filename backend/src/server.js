@@ -143,7 +143,10 @@ app.post('/api/verify-receipt', async (req, res) => {
     }
 
     const subId = uuid();
-    const periodEnd = now + 30 * 24 * 60 * 60 * 1000;
+    const isAnnual = productId === 'annual_subscription';
+    const periodEnd = isAnnual
+      ? now + 365 * 24 * 60 * 60 * 1000
+      : now + 30 * 24 * 60 * 60 * 1000;
 
     const existing = await get('SELECT id FROM subscriptions WHERE user_id = ?', userId);
     if (existing) {

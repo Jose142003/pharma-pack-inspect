@@ -22,12 +22,18 @@ export default function ChatScreen({ navigation }: Props) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
   const flatList = useRef<FlatList>(null);
+  const loadedRef = useRef(false);
   const s = makeStyles(theme);
 
   useEffect(() => {
     loadMessages();
     const sub = subscribeToMessages((msg) => {
-      setMessages((prev) => [...prev, msg]);
+      if (loadedRef.current) {
+        setMessages((prev) => {
+          if (msg.id && prev.some(m => m.id === msg.id)) return prev;
+          return [...prev, msg];
+        });
+      }
     });
     return () => { sub.unsubscribe(); };
   }, []);
@@ -36,15 +42,10 @@ export default function ChatScreen({ navigation }: Props) {
     try {
       const msgs = await getMessages();
       setMessages(msgs);
+      loadedRef.current = true;
     } catch (e) {
-      if (e instanceof Error && e.message.includes('relation') && e.message.includes('does not exist')) {
-        Alert.alert(
-          'Configuración pendiente',
-          'Debes crear las tablas en Supabase. Sigue las instrucciones en el archivo SQL.',
-        );
-      } else {
-        Alert.alert('Error', 'No se pudo cargar el chat. Verifica tu conexión a internet.');
-      }
+      const msg = e instanceof Error ? e.message : String(e);
+      Alert.alert('Error', 'No se pudieron cargar las notas.\n\n' + msg);
     } finally {
       setLoading(false);
     }
@@ -115,14 +116,14 @@ export default function ChatScreen({ navigation }: Props) {
   return (
     <KeyboardAvoidingView
       style={s.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       <View style={s.header}>
         <TouchableOpacity onPress={() => navigation.goBack()}>
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
-        <Text style={s.headerTitle}>Chat</Text>
+        <Text style={s.headerTitle}>Notas</Text>
         <TouchableOpacity onPress={() => navigation.navigate('ChatReport')}>
           <MaterialIcons name="note-add" size={24} color={theme.primary} />
         </TouchableOpacity>
@@ -131,7 +132,7 @@ export default function ChatScreen({ navigation }: Props) {
       <FlatList
         ref={flatList}
         data={messages}
-        keyExtractor={(_, i) => String(i)}
+        keyExtractor={(item) => item.id ?? String(Math.random())}
         renderItem={renderItem}
         contentContainerStyle={s.list}
         onContentSizeChange={() => flatList.current?.scrollToEnd()}
@@ -182,12 +183,14 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
     inputBar: {
       flexDirection: 'row', alignItems: 'flex-end',
       paddingHorizontal: 12, paddingVertical: 8,
+      paddingBottom: Platform.OS === 'android' ? 16 : 8,
       backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border,
     },
     input: {
       flex: 1, borderWidth: 1, borderColor: theme.border, borderRadius: 20,
-      paddingHorizontal: 16, paddingVertical: 8, maxHeight: 100,
+      paddingHorizontal: 16, paddingVertical: 10, maxHeight: 120,
       fontSize: 15, color: theme.text, backgroundColor: theme.background,
+      minHeight: 44,
     },
     sendBtn: {
       width: 40, height: 40, borderRadius: 20,

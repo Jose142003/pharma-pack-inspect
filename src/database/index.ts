@@ -106,6 +106,18 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
     }
   }
 
+  await database.execAsync(`
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      content TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'message',
+      report_json TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
   try {
     await database.execAsync('CREATE INDEX IF NOT EXISTS idx_inspections_user_id ON inspections(user_id)');
     await database.execAsync('CREATE INDEX IF NOT EXISTS idx_inspections_created_at ON inspections(created_at)');
@@ -133,6 +145,26 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
         end_date INTEGER NOT NULL,
         auto_renew INTEGER NOT NULL DEFAULT 1,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+  } catch {
+    // table exists
+  }
+
+  try {
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS products (
+        barcode TEXT PRIMARY KEY NOT NULL,
+        product_name TEXT NOT NULL,
+        manufacturer TEXT,
+        active_ingredient TEXT,
+        dosage_strength TEXT,
+        dosage_form TEXT,
+        gtin TEXT,
+        registration_number TEXT,
+        storage_conditions TEXT,
+        industry TEXT NOT NULL DEFAULT 'pharmacy',
+        created_at INTEGER NOT NULL
       )
     `);
   } catch {
@@ -323,6 +355,30 @@ export interface HistoryItem {
   batch_number: string | null;
 }
 
+export interface ExpiringItem {
+  id: number;
+  product_name: string | null;
+  batch_number: string | null;
+  expiration_date: string;
+  overall_status: string;
+  created_at: number;
+}
+
+export async function getExpiringInspections(
+  userId: string,
+  daysThreshold = 30
+): Promise<ExpiringItem[]> {
+  const database = await getDatabase();
+  return database.getAllAsync(
+    `SELECT id, product_name, batch_number, expiration_date, overall_status, created_at
+     FROM inspections
+     WHERE user_id = ? AND expiration_date IS NOT NULL AND expiration_date != ''
+       AND (deleted IS NULL OR deleted = 0)
+     ORDER BY expiration_date ASC`,
+    userId
+  );
+}
+
 export async function getInspectionHistory(
   userId: string,
   limit = 20,
@@ -497,4 +553,102 @@ export async function getDaysUntilExpiry(userId: string): Promise<number | null>
   const remaining = sub.end_date - Date.now();
   if (remaining <= 0) return 0;
   return Math.ceil(remaining / (24 * 60 * 60 * 1000));
+}
+
+export interface ChatMessageRow {
+  id: number;
+  user_id: string;
+  user_name: string;
+  content: string;
+  type: string;
+  report_json: string | null;
+  created_at: number;
+}
+
+export async function getChatMessages(limit = 100): Promise<ChatMessageRow[]> {
+  const database = await getDatabase();
+  return database.getAllAsync<ChatMessageRow>(
+    `SELECT * FROM chat_messages ORDER BY created_at ASC LIMIT ?`,
+    limit
+  );
+}
+
+export async function addChatMessage(
+  userId: string,
+  userName: string,
+  content: string,
+  type: 'message' | 'report' = 'message',
+  reportJson?: object | null
+): Promise<number> {
+  const database = await getDatabase();
+  const result = await database.runAsync(
+    `INSERT INTO chat_messages (user_id, user_name, content, type, report_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    userId,
+    userName,
+    content,
+    type,
+    reportJson ? JSON.stringify(reportJson) : null,
+    Date.now()
+  );
+  return result.lastInsertRowId;
+}
+
+export async function clearChatMessages(): Promise<void> {
+  const database = await getDatabase();
+  await database.runAsync('DELETE FROM chat_messages');
+}
+
+export interface StoredProduct {
+  barcode: string;
+  product_name: string;
+  manufacturer: string | null;
+  active_ingredient: string | null;
+  dosage_strength: string | null;
+  dosage_form: string | null;
+  gtin: string | null;
+  registration_number: string | null;
+  storage_conditions: string | null;
+  industry: string;
+  created_at: number;
+}
+
+export async function lookupProduct(barcode: string): Promise<StoredProduct | null> {
+  const database = await getDatabase();
+  const row = await database.getFirstAsync<StoredProduct>(
+    'SELECT * FROM products WHERE barcode = ?',
+    barcode
+  );
+  return row ?? null;
+}
+
+export async function saveProduct(
+  barcode: string,
+  data: {
+    product_name: string;
+    manufacturer?: string;
+    active_ingredient?: string;
+    dosage_strength?: string;
+    dosage_form?: string;
+    gtin?: string;
+    registration_number?: string;
+    storage_conditions?: string;
+    industry?: string;
+  }
+): Promise<void> {
+  const database = await getDatabase();
+  await database.runAsync(
+    `INSERT OR REPLACE INTO products (barcode, product_name, manufacturer, active_ingredient, dosage_strength, dosage_form, gtin, registration_number, storage_conditions, industry, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    barcode,
+    data.product_name,
+    data.manufacturer ?? null,
+    data.active_ingredient ?? null,
+    data.dosage_strength ?? null,
+    data.dosage_form ?? null,
+    data.gtin ?? null,
+    data.registration_number ?? null,
+    data.storage_conditions ?? null,
+    data.industry ?? 'pharmacy',
+    Date.now()
+  );
 }

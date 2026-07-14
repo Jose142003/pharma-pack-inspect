@@ -30,6 +30,8 @@ export default function HistoryScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [compareMode, setCompareMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   async function loadHistory(): Promise<void> {
     if (!user) return;
@@ -93,6 +95,19 @@ export default function HistoryScreen({ navigation }: Props) {
         },
       },
     ]);
+  }
+
+  function toggleCompareMode() {
+    setCompareMode(prev => !prev);
+    setSelectedIds([]);
+  }
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((i) => i !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
   }
 
   function formatDate(ts: number): string {
@@ -163,9 +178,29 @@ export default function HistoryScreen({ navigation }: Props) {
         <>
           <View style={s.headerRow}>
             <Text style={s.countText}>{filteredItems.length} inspecciones</Text>
-            <TouchableOpacity onPress={confirmClearHistory}>
-              <Text style={s.clearText}>Borrar todo</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+              {compareMode ? (
+                <>
+                  <TouchableOpacity onPress={() => { if (selectedIds.length === 2) navigation.navigate('Compare', { idA: selectedIds[0], idB: selectedIds[1] }); }}>
+                    <Text style={[s.compareAction, { color: selectedIds.length === 2 ? theme.primary : theme.textSecondary, opacity: selectedIds.length === 2 ? 1 : 0.5 }]}>
+                      Comparar{selectedIds.length === 2 ? ` (2)` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={toggleCompareMode}>
+                    <Text style={[s.clearText, { color: theme.primary }]}>Cancelar</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <TouchableOpacity onPress={toggleCompareMode}>
+                    <Text style={[s.clearText, { color: theme.primary }]}>Comparar</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={confirmClearHistory}>
+                    <Text style={s.clearText}>Borrar todo</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
           </View>
 
           <View style={s.searchRow}>
@@ -192,18 +227,25 @@ export default function HistoryScreen({ navigation }: Props) {
             </View>
           ) : filteredItems.map((item) => {
             const icon = statusIcon(item.overall_status);
+            const isSelected = selectedIds.includes(item.id);
             return (
               <TouchableOpacity
                 key={item.id}
-                style={s.card}
+                style={[s.card, compareMode && isSelected && { borderColor: theme.primary, borderWidth: 2 }]}
                 onPress={() =>
-                  navigation.navigate('InspectionDetail', {
-                    inspectionId: item.id,
-                  })
+                  compareMode
+                    ? toggleSelect(item.id)
+                    : navigation.navigate('InspectionDetail', { inspectionId: item.id })
                 }
-                onLongPress={() => confirmDeleteItem(item.id)}
+                onLongPress={compareMode ? undefined : () => confirmDeleteItem(item.id)}
               >
-                <MaterialIcons name={icon.name} size={24} color={icon.color} />
+                {compareMode ? (
+                  <View style={[s.checkbox, isSelected && { backgroundColor: theme.primary, borderColor: theme.primary }]}>
+                    {isSelected && <MaterialIcons name="check" size={16} color="#fff" />}
+                  </View>
+                ) : (
+                  <MaterialIcons name={icon.name} size={24} color={icon.color} />
+                )}
                 <View style={s.cardInfo}>
                   <Text style={s.cardTitle}>
                     {item.estimated_width_cm} × {item.estimated_height_cm} cm
@@ -302,6 +344,19 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       fontSize: 14,
       color: theme.primary,
       fontWeight: '600',
+    },
+    compareAction: {
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    checkbox: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      borderWidth: 2,
+      borderColor: theme.border,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
   });
 }

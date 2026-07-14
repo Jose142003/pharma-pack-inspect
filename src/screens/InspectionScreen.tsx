@@ -25,11 +25,12 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useIndustry } from '../context/IndustryContext';
 import { useAuth } from '../context/AuthContext';
-import { saveInspection } from '../database';
+import { saveInspection, lookupProduct, saveProduct } from '../database';
+import type { StoredProduct } from '../database';
 import { ResultCard } from '../components/ResultCard';
 import { analyzeImage, InspectionResult } from '../utils/imageAnalysis';
 import { getSubjectLabels } from '../utils/analysisEngine';
-import { recognizeText } from '../utils/ocr';
+import { recognizeText, parseUserInput } from '../utils/ocr';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
 
@@ -53,7 +54,7 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
   const results = photos.map(p => p.result).filter(Boolean) as InspectionResult[];
   if (results.length === 0) return null;
 
-  const worst = (s: string) => s === 'error' ? 'error' : s === 'warning' ? 'warning' : 'ok';
+  const severity = (s: string) => s === 'error' ? 3 : s === 'warning' ? 2 : 1;
   const allDefectTypes: string[] = [];
   let totalDefects = 0;
 
@@ -64,7 +65,7 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
     }
   }
 
-  const worstSubject = results.map(r => r.subjectType.status).reduce((a, s) => worst(a) > worst(s) ? a : s);
+  const worstSubject = results.map(r => r.subjectType.status).reduce((a, s) => severity(a) >= severity(s) ? a : s);
   const avgConfidence = Math.round(results.reduce((sum, r) => sum + r.subjectType.confidence, 0) / results.length);
   const totalTextRegions = results.reduce((sum, r) => sum + r.subjectType.textRegionCount, 0);
 
@@ -73,29 +74,29 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
       estimatedWidth: Math.max(...results.map(r => r.dimensions.estimatedWidth)),
       estimatedHeight: Math.max(...results.map(r => r.dimensions.estimatedHeight)),
       unit: 'cm (aprox)',
-      status: results.map(r => r.dimensions.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
+      status: results.map(r => r.dimensions.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     defects: {
       hasDefects: results.some(r => r.defects.hasDefects),
       defectCount: totalDefects,
       defectTypes: allDefectTypes,
-      status: results.map(r => r.defects.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
+      status: results.map(r => r.defects.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     color: {
       dominantColor: results.map(r => r.color.dominantColor).filter((v, i, a) => a.indexOf(v) === i).join(', '),
       colorConsistency: +(results.reduce((sum, r) => sum + r.color.colorConsistency, 0) / results.length).toFixed(2),
-      status: results.map(r => r.color.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
+      status: results.map(r => r.color.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     seal: {
       sealIntact: results.every(r => r.seal.sealIntact),
       confidence: +(results.reduce((sum, r) => sum + r.seal.confidence, 0) / results.length).toFixed(2),
-      status: results.map(r => r.seal.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
+      status: results.map(r => r.seal.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     barcode: {
       detected: results.some(r => r.barcode.detected),
       data: results.find(r => r.barcode.data)?.barcode.data ?? null,
       type: results.find(r => r.barcode.type)?.barcode.type ?? null,
-      status: results.map(r => r.barcode.status).reduce((a, s) => worst(a) > worst(s) ? a : s),
+      status: results.map(r => r.barcode.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     subjectType: {
       isMedication: results.every(r => r.subjectType.isMedication),
@@ -137,12 +138,16 @@ export default function InspectionScreen({ navigation }: Props) {
   const [savedInspectionId, setSavedInspectionId] = useState<number | null>(null);
   const [showMedFields, setShowMedFields] = useState(false);
   const barcodeData = useRef<BarcodeScanningResult | null>(null);
+  const foundProductRef = useRef<StoredProduct | null>(null);
 
   const extraFieldPlaceholder = (key: string): string => {
     const field = industry.extraFields.find((f) => f.key === key);
     return field?.placeholder ?? key;
   };
   const [barcodeFeedback, setBarcodeFeedback] = useState<string | null>(null);
+  const [foundProduct, setFoundProduct] = useState<StoredProduct | null>(null);
+  const [showTextInput, setShowTextInput] = useState(false);
+  const [rawTextInput, setRawTextInput] = useState('');
   const cameraRef = useRef<CameraView>(null);
   const [batchNumber, setBatchNumber] = useState('');
   const [productName, setProductName] = useState('');
@@ -276,6 +281,31 @@ export default function InspectionScreen({ navigation }: Props) {
         };
       }
 
+      if (finalResult && foundProductRef.current) {
+        finalResult = {
+          ...finalResult,
+          subjectType: {
+            ...finalResult.subjectType,
+            isMedication: true,
+            status: 'ok',
+            label: industry.detectionLabel,
+          },
+        };
+        const fp = foundProductRef.current;
+        if (!productName && fp.product_name) setProductName(fp.product_name);
+        if (!manufacturer && fp.manufacturer) setManufacturer(fp.manufacturer);
+        if (!activeIngredient && fp.active_ingredient) setActiveIngredient(fp.active_ingredient);
+        if (!dosageStrength && fp.dosage_strength) setDosageStrength(fp.dosage_strength);
+        if (!dosageForm && fp.dosage_form) setDosageForm(fp.dosage_form);
+        if (!gtin && fp.gtin) setGtin(fp.gtin);
+        if (!registrationNumber && fp.registration_number) setRegistrationNumber(fp.registration_number);
+        if (!storageConditions && fp.storage_conditions) setStorageConditions(fp.storage_conditions);
+      }
+
+      if (finalResult && barcodeData.current && !gtin) {
+        setGtin(barcodeData.current.data);
+      }
+
       const firstPhoto = updatedPhotos[0];
       if (firstPhoto) {
         try {
@@ -300,7 +330,7 @@ export default function InspectionScreen({ navigation }: Props) {
     } finally {
       setAnalyzing(false);
     }
-  }, [photos]);
+  }, [photos, industry]);
 
   const handleSaveInspection = useCallback(async () => {
     if (!user || !analyzedResult || photos.length === 0) return;
@@ -336,11 +366,52 @@ export default function InspectionScreen({ navigation }: Props) {
     }
   }, [user, analyzedResult, photos, batchNumber, productName, notes, dosageStrength, dosageForm, activeIngredient, manufacturer, expirationDate, gtin, registrationNumber, storageConditions, refreshInspectionCount]);
 
+  const handleSaveToCatalog = useCallback(async () => {
+    const barcode = barcodeData.current?.data;
+    if (!barcode) return;
+    if (!productName.trim()) {
+      Alert.alert('Error', 'Debes ingresar al menos el nombre del producto');
+      return;
+    }
+    try {
+      await saveProduct(barcode, {
+        product_name: productName.trim(),
+        manufacturer: manufacturer.trim() || undefined,
+        active_ingredient: activeIngredient.trim() || undefined,
+        dosage_strength: dosageStrength.trim() || undefined,
+        dosage_form: dosageForm.trim() || undefined,
+        gtin: gtin.trim() || undefined,
+        registration_number: registrationNumber.trim() || undefined,
+        storage_conditions: storageConditions.trim() || undefined,
+        industry: industry.id,
+      });
+      foundProductRef.current = {
+        barcode,
+        product_name: productName.trim(),
+        manufacturer: manufacturer.trim() || null,
+        active_ingredient: activeIngredient.trim() || null,
+        dosage_strength: dosageStrength.trim() || null,
+        dosage_form: dosageForm.trim() || null,
+        gtin: gtin.trim() || null,
+        registration_number: registrationNumber.trim() || null,
+        storage_conditions: storageConditions.trim() || null,
+        industry: industry.id,
+        created_at: Date.now(),
+      };
+      setFoundProduct(foundProductRef.current);
+      Alert.alert('Guardado', 'Producto agregado al catálogo');
+    } catch {
+      Alert.alert('Error', 'No se pudo guardar el producto');
+    }
+  }, [barcodeData, productName, manufacturer, activeIngredient, dosageStrength, dosageForm, gtin, registrationNumber, storageConditions, industry]);
+
   const resetInspection = useCallback(() => {
     setPhotos([]);
     setAnalyzedResult(null);
     setSavedInspectionId(null);
     barcodeData.current = null;
+    foundProductRef.current = null;
+    setFoundProduct(null);
     setBarcodeFeedback(null);
   }, []);
 
@@ -348,13 +419,50 @@ export default function InspectionScreen({ navigation }: Props) {
     if (!barcodeData.current) {
       barcodeData.current = result;
       setBarcodeFeedback(`✓ ${result.type} detectado - toca para re-escanear`);
+      setGtin(result.data);
+
+      lookupProduct(result.data).then((product) => {
+        if (product) {
+          foundProductRef.current = product;
+          setFoundProduct(product);
+          setProductName(product.product_name);
+          setManufacturer(product.manufacturer ?? '');
+          setActiveIngredient(product.active_ingredient ?? '');
+          setDosageStrength(product.dosage_strength ?? '');
+          setDosageForm(product.dosage_form ?? '');
+          setGtin(product.gtin ?? '');
+          setRegistrationNumber(product.registration_number ?? '');
+          setStorageConditions(product.storage_conditions ?? '');
+        }
+      }).catch(() => {});
     }
   }, []);
 
   const resetBarcode = useCallback(() => {
     barcodeData.current = null;
+    foundProductRef.current = null;
+    setFoundProduct(null);
     setBarcodeFeedback(null);
   }, []);
+
+  const handleExtractFromText = useCallback(() => {
+    if (!rawTextInput.trim()) {
+      Alert.alert('Sin datos', 'Pega o escribe el texto del empaque para extraer los datos.');
+      return;
+    }
+    const extracted = parseUserInput(rawTextInput, industry.id);
+    if (extracted.productName) setProductName(extracted.productName);
+    if (extracted.manufacturer) setManufacturer(extracted.manufacturer);
+    if (extracted.batchNumber) setBatchNumber(extracted.batchNumber);
+    if (extracted.expirationDate) setExpirationDate(extracted.expirationDate);
+    if (extracted.gtin) setGtin(extracted.gtin);
+    if ('activeIngredient' in extracted && extracted.activeIngredient) setActiveIngredient(extracted.activeIngredient as string);
+    if ('dosageStrength' in extracted && extracted.dosageStrength) setDosageStrength(extracted.dosageStrength as string);
+    if ('registrationNumber' in extracted && extracted.registrationNumber) setRegistrationNumber(extracted.registrationNumber as string);
+    setShowTextInput(false);
+    setRawTextInput('');
+    Alert.alert('Datos extraidos', 'Se completaron los campos disponibles con la informacion del empaque.');
+  }, [rawTextInput, industry.id]);
 
   const toggleCameraFacing = useCallback(() => {
     setFacing((current) => (current === 'back' ? 'front' : 'back'));
@@ -523,6 +631,20 @@ export default function InspectionScreen({ navigation }: Props) {
             )}
           </ResultCard>
 
+          {barcodeData.current && !foundProduct && productName.trim() && (
+            <TouchableOpacity style={s.catalogButton} onPress={handleSaveToCatalog} activeOpacity={0.7}>
+              <MaterialIcons name="bookmark-add" size={20} color={theme.primary} />
+              <Text style={s.catalogButtonText}>Guardar en catálogo</Text>
+            </TouchableOpacity>
+          )}
+
+          {barcodeData.current && foundProduct && (
+            <View style={s.catalogBadge}>
+              <MaterialIcons name="check-circle" size={16} color={theme.success} />
+              <Text style={s.catalogBadgeText}>En catálogo</Text>
+            </View>
+          )}
+
           {!isSubjectError && (!savedInspectionId ? (
             <TouchableOpacity style={s.saveButton} onPress={handleSaveInspection} activeOpacity={0.7}>
               <MaterialIcons name="save" size={20} color="#fff" />
@@ -602,6 +724,10 @@ export default function InspectionScreen({ navigation }: Props) {
 
       {showMedFields && (
         <ScrollView style={s.medFieldsPanel} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          <TouchableOpacity style={s.extractButton} onPress={() => setShowTextInput(true)}>
+            <MaterialIcons name="document-scanner" size={18} color={theme.primary} />
+            <Text style={s.extractButtonText}>Extraer datos del texto del empaque</Text>
+          </TouchableOpacity>
           <TextInput style={s.medInput} placeholder="Nombre del producto" placeholderTextColor={theme.textSecondary} value={productName} onChangeText={setProductName} />
           <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('activeIngredient')} placeholderTextColor={theme.textSecondary} value={activeIngredient} onChangeText={setActiveIngredient} />
           <View style={s.medRow}>
@@ -618,6 +744,38 @@ export default function InspectionScreen({ navigation }: Props) {
           <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('storageConditions')} placeholderTextColor={theme.textSecondary} value={storageConditions} onChangeText={setStorageConditions} />
           <TextInput style={[s.medInput, s.medInputMultiline]} placeholder="Notas (opcional)" placeholderTextColor={theme.textSecondary} value={notes} onChangeText={setNotes} multiline numberOfLines={2} />
         </ScrollView>
+      )}
+
+      {showTextInput && (
+        <View style={s.textExtractOverlay}>
+          <View style={s.textExtractModal}>
+            <View style={s.textExtractHeader}>
+              <MaterialIcons name="document-scanner" size={24} color={theme.primary} />
+              <Text style={[s.textExtractTitle, { color: theme.text }]}>Extraer datos del empaque</Text>
+            </View>
+            <Text style={[s.textExtractHint, { color: theme.textSecondary }]}>
+              Pega o escribe el texto visible en el empaque del producto. La app extraera automaticamente nombre, lote, vencimiento, fabricante y otros datos.
+            </Text>
+            <TextInput
+              style={[s.textExtractInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
+              placeholder="Pega aqui el texto del empaque..."
+              placeholderTextColor={theme.textSecondary}
+              value={rawTextInput}
+              onChangeText={setRawTextInput}
+              multiline
+              numberOfLines={8}
+              textAlignVertical="top"
+            />
+            <View style={s.textExtractButtons}>
+              <TouchableOpacity style={[s.textExtractBtn, { backgroundColor: theme.border }]} onPress={() => { setShowTextInput(false); setRawTextInput(''); }}>
+                <Text style={[s.textExtractBtnText, { color: theme.text }]}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.textExtractBtn, { backgroundColor: theme.primary }]} onPress={handleExtractFromText}>
+                <Text style={s.textExtractBtnText}>Extraer datos</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
       )}
 
       <View style={s.cameraContainer}>
@@ -816,9 +974,46 @@ const makeStyles = (theme: ReturnType<typeof useTheme>['theme']) => StyleSheet.c
     backgroundColor: theme.primary, padding: 16, borderRadius: 12, marginBottom: 8, gap: 8,
   },
   saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  catalogButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.surface, padding: 12, borderRadius: 12, marginBottom: 8, gap: 6,
+    borderWidth: 1, borderColor: theme.primary,
+  },
+  catalogButtonText: { color: theme.primary, fontSize: 14, fontWeight: '600' },
+  catalogBadge: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    padding: 8, borderRadius: 8, marginBottom: 8, gap: 4,
+  },
+  catalogBadgeText: { color: theme.success, fontSize: 13, fontWeight: '500' },
   newInspectionButton: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: theme.primary, padding: 16, borderRadius: 12, marginBottom: 32, gap: 8,
   },
   newInspectionText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  extractButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: theme.primary + '15', padding: 10, borderRadius: 8,
+    borderWidth: 1, borderColor: theme.primary, marginBottom: 8,
+  },
+  extractButtonText: { color: theme.primary, fontSize: 13, fontWeight: '600' },
+  textExtractOverlay: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center',
+    zIndex: 100, padding: 20,
+  },
+  textExtractModal: {
+    backgroundColor: theme.surface, borderRadius: 16, padding: 20, width: '100%', maxHeight: '80%',
+  },
+  textExtractHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  textExtractTitle: { fontSize: 17, fontWeight: '700' },
+  textExtractHint: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
+  textExtractInput: {
+    borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14, minHeight: 140,
+    lineHeight: 20, marginBottom: 14,
+  },
+  textExtractButtons: { flexDirection: 'row', gap: 10 },
+  textExtractBtn: {
+    flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center',
+  },
+  textExtractBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

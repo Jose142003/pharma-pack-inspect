@@ -1,8 +1,12 @@
-import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, RefreshControl } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useIndustry } from '../context/IndustryContext';
 import { useAuth } from '../context/AuthContext';
+import { useFocusEffect } from '@react-navigation/native';
+import { getExpiringInspections, ExpiringItem } from '../database';
+import { daysUntilExpiration } from '../utils/dateUtils';
 import { hexToRgba } from '../utils/colorUtils';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
@@ -27,9 +31,9 @@ const MENU_ITEMS = [
     colorKey: 'success' as const,
   },
   {
-    icon: 'chat' as const,
-    title: 'Chat',
-    description: 'Comparte resultados y mensajes',
+    icon: 'sticky-note-2' as const,
+    title: 'Notas',
+    description: 'Notas y reportes guardados',
     screen: 'Chat' as const,
     colorKey: 'primary' as const,
   },
@@ -55,6 +59,13 @@ const MENU_ITEMS = [
     colorKey: 'primary' as const,
     empresaOnly: true,
   },
+  {
+    icon: 'notification-important' as const,
+    title: 'Vencimientos',
+    description: 'Productos por vencer',
+    screen: 'Expiring' as const,
+    colorKey: 'error' as const,
+  },
 ];
 
 function chunkArray<T>(arr: T[], size: number): T[][] {
@@ -70,13 +81,45 @@ export default function HomeScreen({ navigation }: Props) {
   const { user, inspectionCount } = useAuth();
   const { industry } = useIndustry();
   const s = makeStyles(theme);
+  const [expiringItems, setExpiringItems] = useState<(ExpiringItem & { daysLeft: number | null })[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadExpiring().catch(() => {});
+    }, [user])
+  );
+
+  async function loadExpiring() {
+    if (!user) return;
+    try {
+      const data = await getExpiringInspections(user.id);
+      const now = new Date();
+      const soon = data
+        .map((item) => ({ ...item, daysLeft: daysUntilExpiration(item.expiration_date) }))
+        .filter((item) => item.daysLeft !== null && item.daysLeft <= 30)
+        .slice(0, 3);
+      setExpiringItems(soon);
+    } catch {}
+  }
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await loadExpiring();
+    setRefreshing(false);
+  }
+
   const visibleItems = MENU_ITEMS.filter(
     (item) => !item.empresaOnly || user?.accountType === 'empresa'
   );
   const rows = chunkArray(visibleItems, 2);
 
   return (
-    <ScrollView style={s.container} contentContainerStyle={s.contentContainer}>
+    <ScrollView
+      style={s.container}
+      contentContainerStyle={s.contentContainer}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+    >
       <View style={s.header}>
         <View style={s.avatarCircle}>
           {user?.profilePhoto ? (
@@ -90,6 +133,39 @@ export default function HomeScreen({ navigation }: Props) {
           {inspectionCount} inspección{inspectionCount !== 1 ? 'es' : ''} realizada{inspectionCount !== 1 ? 's' : ''}
         </Text>
       </View>
+
+      {expiringItems.length > 0 && (
+        <TouchableOpacity
+          style={[s.expiringBanner, { backgroundColor: 'rgba(239,68,68,0.08)', borderColor: 'rgba(239,68,68,0.2)' }]}
+          onPress={() => navigation.navigate('Expiring')}
+          activeOpacity={0.7}
+        >
+          <View style={[s.expiringIconCircle, { backgroundColor: 'rgba(239,68,68,0.15)' }]}>
+            <MaterialIcons name="notification-important" size={24} color={theme.error} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.expiringTitle, { color: theme.error }]}>
+              {expiringItems.some((i) => i.daysLeft !== null && i.daysLeft! < 0)
+                ? 'Productos vencidos'
+                : 'Vencimientos próximos'}
+            </Text>
+            {expiringItems.slice(0, 2).map((item) => (
+              <Text key={item.id} style={[s.expiringText, { color: theme.textSecondary }]} numberOfLines={1}>
+                {item.product_name || 'Sin nombre'} —{' '}
+                {item.daysLeft !== null && item.daysLeft < 0
+                  ? `Vencido hace ${Math.abs(item.daysLeft)} días`
+                  : `${item.daysLeft} días`}
+              </Text>
+            ))}
+            {expiringItems.length > 2 && (
+              <Text style={[s.expiringMore, { color: theme.textSecondary }]}>
+                +{expiringItems.length - 2} más
+              </Text>
+            )}
+          </View>
+          <MaterialIcons name="chevron-right" size={24} color={theme.textSecondary} />
+        </TouchableOpacity>
+      )}
 
       <View style={s.menuGrid}>
         {rows.map((row, rowIndex) => (
@@ -191,6 +267,36 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       fontSize: 12,
       color: theme.textSecondary,
       textAlign: 'center',
+    },
+    expiringBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginHorizontal: 16,
+      marginTop: 16,
+      padding: 14,
+      borderRadius: 14,
+      borderWidth: 1,
+      gap: 12,
+    },
+    expiringIconCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    expiringTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    expiringText: {
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    expiringMore: {
+      fontSize: 11,
+      marginTop: 2,
     },
   });
 }

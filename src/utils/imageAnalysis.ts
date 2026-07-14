@@ -96,7 +96,7 @@ async function performAnalysis(base64Jpeg: string) {
   };
 }
 
-const __DEV__ = true; // replaced by Metro bundler in production
+// __DEV__ is a global replaced by Metro bundler in production builds
 
 export async function analyzeImage(
   imageUri: string,
@@ -106,7 +106,7 @@ export async function analyzeImage(
   subjectLabels: SubjectLabels = DEFAULT_SUBJECT_LABELS,
   industryId?: string
 ): Promise<InspectionResult> {
-  const threshold = industryId === 'pharmacy' ? 75 : 65;
+  const threshold = industryId === 'pharmacy' ? 35 : industryId === 'markets' ? 20 : 15;
   const dimensionsResult = analyzeDimensions(width, height);
 
   let defectsResult: InspectionResult['defects'];
@@ -119,8 +119,8 @@ export async function analyzeImage(
     try {
       const resized = await manipulateAsync(
         imageUri,
-        [{ resize: { width: 256 } }],
-        { base64: true, format: SaveFormat.JPEG, compress: 0.85 }
+        [{ resize: { width: 480 } }],
+        { base64: true, format: SaveFormat.JPEG, compress: 0.9 }
       );
 
       if (resized.base64) {
@@ -193,8 +193,9 @@ function analyzeDimensions(
   width: number,
   height: number
 ): InspectionResult['dimensions'] {
-  const estimatedWidthCm = +(width / 38).toFixed(1);
-  const estimatedHeightCm = +(height / 38).toFixed(1);
+  const pxPerCm = Math.sqrt(width * height) > 2000 ? 42 : 38;
+  const estimatedWidthCm = +(width / pxPerCm).toFixed(1);
+  const estimatedHeightCm = +(height / pxPerCm).toFixed(1);
 
   const isReasonable =
     estimatedWidthCm >= 2 &&

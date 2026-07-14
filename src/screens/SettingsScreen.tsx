@@ -508,7 +508,7 @@ export default function SettingsScreen({ navigation }: Props) {
         <View style={s.menuRow}>
           <MaterialIcons name="info" size={22} color={theme.text} />
           <Text style={s.menuLabel}>Versión</Text>
-          <Text style={s.versionText}>2.0.1</Text>
+           <Text style={s.versionText}>2.0.0</Text>
         </View>
         <TouchableOpacity style={s.menuRow} onPress={() => Linking.openURL('mailto:jose14chacon2003@gmail.com')}>
           <MaterialIcons name="email" size={22} color={theme.text} />

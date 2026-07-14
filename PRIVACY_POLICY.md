@@ -1,43 +1,68 @@
-# Política de Privacidad - PharmaPack Inspect
+# Política de Privacidad - Pharma Pack Inspect
 
-**Última actualización: Julio 2026**
+**Última actualización:** 13 de julio de 2026
 
 ## 1. Información que recopilamos
 
-PharmaPack Inspect almacena localmente en el dispositivo:
+Pharma Pack Inspect funciona completamente **offline** en tu dispositivo. No recopilamos ni enviamos datos personales a servidores externos.
 
-- **Datos de usuario**: nombre de usuario, correo electrónico y contraseña (hash SHA-256)
-- **Datos de inspección**: fotos de empaques, resultados de análisis (dimensiones, defectos, color, sello, código de barras), datos del medicamento (nombre, ingrediente activo, dosis, fabricante, lote, fecha de vencimiento, GTIN, registro sanitario, condiciones de almacenamiento)
-- **Preferencias de la app**: tema (claro/oscuro), PIN de bloqueo, estado del tutorial
+### Datos almacenados localmente:
+- **Información de cuenta:** nombre de usuario, correo electrónico (almacenados solo en tu dispositivo)
+- **Inspecciones:** fotos, resultados de análisis, datos de productos escaneados
+- **Notas:** mensajes y reportes que guardes dentro de la aplicación
+- **Preferencias:** configuración de la aplicación (tema, industria, PIN)
 
-## 2. Almacenamiento
+### Datos de cámara:
+- La aplicación accede a la cámara **únicamente** para tomar fotos de empaques durante la inspección
+- Las fotos se almacenan localmente en tu dispositivo
+- No se envían a ningún servidor
 
-Todos los datos se almacenan **exclusivamente en el dispositivo del usuario** mediante SQLite local. No se envía ninguna información a servidores externos, APIs o servicios de terceros.
+### Datos de códigos de barras:
+- Los códigos de barras se escanean localmente usando la cámara
+- No se consultan bases de datos externas
 
-## 3. Permisos
+## 2. Uso de la información
 
-La app solicita los siguientes permisos:
-- **Cámara**: para capturar fotos de empaques farmacéuticos
-- **Almacenamiento/Galería**: para importar fotos existentes
-- **Autenticación biométrica**: para bloqueo opcional con huella digital
+Utilizamos la información almacenada localmente para:
+- Realizar inspecciones visuales de empaques
+- Generar reportes de calidad
+- Mantener un historial de inspecciones
+- Enviar alertas de vencimiento de productos
 
-## 4. Seguridad
+## 3. Compartir datos
 
-- Las contraseñas se almacenan con hash SHA-256
-- El PIN de bloqueo se almacena en texto plano cifrado por el sistema de almacenamiento seguro del dispositivo
-- No se comparten datos con terceros
+**No compartimos** ningún dato con terceros. Toda la información permanece en tu dispositivo.
 
-## 5. Control del usuario
+## 4. Suscripciones
 
-El usuario puede:
-- Eliminar su cuenta y todos sus datos desde Ajustes > Eliminar cuenta
-- Exportar reportes de inspección individuales
-- Desactivar el bloqueo con PIN en cualquier momento
+Si utilizas la función de suscripción para empresas:
+- Los pagos se procesan a través de Google Play Store
+- No almacenamos información de tarjetas de crédito
+- Los datos de suscripción se gestionan a través de Google Play
 
-## 6. Cambios
+## 5. Seguridad
 
-Esta política puede actualizarse. Los cambios se notificarán en la siguiente versión de la app.
+- La aplicación ofrece bloqueo con PIN y autenticación biométrica
+- Los datos se almacenan en base de datos SQLite cifrada localmente
+- No se realizan conexiones a servidores externos
 
-## 7. Contacto
+## 6. Derechos del usuario
 
-Para preguntas sobre privacidad, contacta al desarrollador a través del repositorio del proyecto.
+Puedes:
+- **Eliminar** todos tus datos desde la configuración de la aplicación
+- **Exportar** tus inspecciones en formato TXT o PDF
+- **Cancelar** tu suscripción en cualquier momento desde Google Play Store
+
+## 7. Cambios en esta política
+
+Nos reservamos el derecho de actualizar esta política. Los cambios se publicarán en esta página.
+
+## 8. Contacto
+
+Para preguntas sobre esta política de privacidad, contacta a:
+- **Correo:** jose142003@users.noreply.github.com
+- **Repositorio:** https://github.com/jose142003/pharma-pack-inspect
+
+## 9. Consentimiento
+
+Al usar Pharma Pack Inspect, aceptas esta política de privacidad.

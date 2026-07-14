@@ -18,6 +18,8 @@ import ChatScreen from '../screens/ChatScreen';
 import ChatReportScreen from '../screens/ChatReportScreen';
 import StatsScreen from '../screens/StatsScreen';
 import SubscriptionScreen from '../screens/SubscriptionScreen';
+import ExpiringScreen from '../screens/ExpiringScreen';
+import CompareScreen from '../screens/CompareScreen';
 
 const Stack = createNativeStackNavigator();
 const INACTIVITY_TIMEOUT = 5 * 60 * 1000;
@@ -184,12 +186,22 @@ export default function AppNavigator() {
             <Stack.Screen
               name="Chat"
               component={ChatScreen}
-              options={{ headerShown: false }}
+              options={{
+                headerShown: true,
+                title: 'Notas',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
             />
             <Stack.Screen
               name="ChatReport"
               component={ChatReportScreen}
-              options={{ headerShown: false }}
+              options={{
+                headerShown: true,
+                title: 'Nueva nota',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
             />
             <Stack.Screen
               name="Stats"
@@ -197,6 +209,26 @@ export default function AppNavigator() {
               options={{
                 headerShown: true,
                 title: 'Estadísticas',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
+            />
+            <Stack.Screen
+              name="Expiring"
+              component={ExpiringScreen}
+              options={{
+                headerShown: true,
+                title: 'Vencimientos',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
+            />
+            <Stack.Screen
+              name="Compare"
+              component={CompareScreen}
+              options={{
+                headerShown: true,
+                title: 'Comparar',
                 headerStyle: { backgroundColor: theme.surface },
                 headerTintColor: theme.text,
               }}

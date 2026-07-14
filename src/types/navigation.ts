@@ -13,4 +13,6 @@ export type RootStackParamList = {
   ChatReport: { inspectionId?: number } | undefined;
   Stats: undefined;
   Subscription: undefined;
+  Compare: { idA: number; idB: number };
+  Expiring: undefined;
 };

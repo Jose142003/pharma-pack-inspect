@@ -105,11 +105,11 @@ export function analyzeColor(
   const domG = domGi * bucketSize + bucketSize / 2;
   const domB = domBi * bucketSize + bucketSize / 2;
 
-  const dominantColor = rgbToColorName(domR, domG, domB);
-
   const avgR = rSum / totalPixels;
   const avgG = gSum / totalPixels;
   const avgB = bSum / totalPixels;
+
+  const dominantColor = rgbToColorName(avgR, avgG, avgB);
 
   let variance = 0;
   for (let i = 0; i < len; i += 4) {
@@ -188,15 +188,15 @@ export function analyzeDefects(
   const edgeDensity = edgeCount / totalPixels;
   const defectTypes: string[] = [];
 
-  if (edgeDensity > 0.3) defectTypes.push('alta densidad de bordes - posible deterioro superficial');
-  else if (edgeDensity > 0.2) defectTypes.push('densidad de bordes elevada');
+  if (edgeDensity > 0.45) defectTypes.push('alta densidad de bordes - posible deterioro superficial');
+  else if (edgeDensity > 0.38) defectTypes.push('densidad de bordes elevada');
 
-  if (stdDev > 55) defectTypes.push('contraste irregular');
+  if (stdDev > 70) defectTypes.push('contraste irregular');
 
   const hasDefects = defectTypes.length > 0;
   let status: 'ok' | 'warning' | 'error' = 'ok';
   if (hasDefects) {
-    status = edgeDensity > 0.35 || stdDev > 65 ? 'error' : 'warning';
+    status = edgeDensity > 0.5 || stdDev > 80 ? 'error' : 'warning';
   }
 
   return {
@@ -253,7 +253,7 @@ export function analyzeSubjectType(
   width: number,
   height: number,
   labels: SubjectLabels = DEFAULT_SUBJECT_LABELS,
-  threshold = 55
+  threshold = 25
 ): SubjectAnalysis {
   const totalPixels = width * height;
   const len = totalPixels * 4;
@@ -335,20 +335,21 @@ export function analyzeSubjectType(
 
   let score = 0;
 
-  if (edgeDensity > 0.05 && edgeDensity < 0.25) score += 25;
-  else if (edgeDensity >= 0.25 && edgeDensity < 0.4) score += 5;
-  else if (edgeDensity >= 0.4) score -= 25;
-  else score -= 10;
+  if (edgeDensity > 0.02 && edgeDensity < 0.4) score += 25;
+  else if (edgeDensity >= 0.4 && edgeDensity < 0.55) score += 10;
+  else if (edgeDensity >= 0.55) score -= 10;
+  else score -= 5;
 
-  if (stdDev > 40) score += 25;
-  else score -= 10;
+  if (stdDev > 25) score += 25;
+  else if (stdDev > 15) score += 10;
+  else score -= 5;
 
   if (textRegionCount >= 2) score += 30;
-  else if (textRegionCount === 1) score += 15;
-  else score -= 15;
+  else if (textRegionCount === 1) score += 20;
+  else score += 5;
 
-  if (colorVariety >= 4 && colorVariety <= 20) score += 20;
-  else score -= 10;
+  if (colorVariety >= 2 && colorVariety <= 30) score += 20;
+  else score -= 5;
 
   const isMedication = score >= threshold;
   const confidence = Math.max(0, Math.min(100, score));
@@ -357,7 +358,8 @@ export function analyzeSubjectType(
   let status: 'ok' | 'warning' | 'error';
   if (isMedication) {
     label = labels.detected;
-    status = score >= 70 ? 'ok' : 'warning';
+    const okThreshold = threshold + 15;
+    status = score >= okThreshold ? 'ok' : 'warning';
   } else {
     label = labels.notDetected;
     status = 'error';

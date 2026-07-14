@@ -1,17 +1,18 @@
 {
   "expo": {
-    "name": "pharma-pack-inspect",
+    "name": "Pharma Pack Inspect",
     "slug": "pharma-pack-inspect",
     "version": "2.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.pharmapack.inspect",
       "supportsTablet": true
     },
     "android": {
       "package": "com.pharmapack.inspect",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -27,7 +28,11 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.INTERNET"
-      ]
+      ],
+      "packageAttributes": {
+        "description": "Inspeccion visual de empaques farmaceuticos, alimentos y productos. Detecta defectos, valida codigos de barras, verifica sellos y genera reportes de calidad.",
+        "privacyPolicyUrl": "https://github.com/jose142003/pharma-pack-inspect/blob/main/PRIVACY_POLICY.md"
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"

@@ -76,11 +76,11 @@ export default function ChatReportScreen({ navigation, route }: Props) {
           status: inspection.overall_status === 'ok' ? 'good' : 'bad',
         },
       });
-      Alert.alert('Enviado', 'Reporte compartido en el chat', [
-        { text: 'Ver chat', onPress: () => navigation.replace('Chat') },
+      Alert.alert('Guardado', 'Reporte guardado en notas', [
+        { text: 'Ver notas', onPress: () => navigation.replace('Chat') },
       ]);
     } catch {
-      Alert.alert('Error', 'No se pudo enviar el reporte al chat');
+      Alert.alert('Error', 'No se pudo guardar el reporte en notas');
     } finally {
       setSending(false);
     }
@@ -92,7 +92,7 @@ export default function ChatReportScreen({ navigation, route }: Props) {
         <TouchableOpacity onPress={() => navigation.goBack()}>
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
-        <Text style={s.headerTitle}>Compartir en Chat</Text>
+        <Text style={s.headerTitle}>Guardar en Notas</Text>
         <View style={{ width: 24 }} />
       </View>
 
@@ -122,10 +122,10 @@ export default function ChatReportScreen({ navigation, route }: Props) {
         </View>
       ) : (
         <View style={s.emptyState}>
-          <MaterialIcons name="chat" size={48} color={theme.textSecondary} />
-          <Text style={s.emptyTitle}>Compartir en el Chat</Text>
+          <MaterialIcons name="sticky-note-2" size={48} color={theme.textSecondary} />
+          <Text style={s.emptyTitle}>Guardar en Notas</Text>
           <Text style={s.emptyText}>
-            Puedes compartir resultados de inspección directamente en el chat desde la pantalla de detalle.
+            Puedes guardar resultados de inspección como notas desde la pantalla de detalle.
           </Text>
         </View>
       )}
@@ -136,7 +136,7 @@ export default function ChatReportScreen({ navigation, route }: Props) {
         disabled={!inspection || sending}
       >
         <MaterialIcons name="send" size={20} color="#fff" />
-        <Text style={s.sendText}>{sending ? 'Enviando...' : 'Enviar al Chat'}</Text>
+        <Text style={s.sendText}>{sending ? 'Guardando...' : 'Guardar nota'}</Text>
       </TouchableOpacity>
     </ScrollView>
   );

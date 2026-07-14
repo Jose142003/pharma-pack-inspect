@@ -253,8 +253,8 @@ export default function InspectionDetailScreen() {
         onPress={() => navigation.navigate('ChatReport', { inspectionId: inspection.id })}
         activeOpacity={0.7}
       >
-        <MaterialIcons name="chat" size={20} color="#fff" />
-        <Text style={s.exportText}>Compartir en Chat</Text>
+        <MaterialIcons name="sticky-note-2" size={20} color="#fff" />
+        <Text style={s.exportText}>Guardar en Notas</Text>
       </TouchableOpacity>
 
       <Modal visible={!!fullscreenImage} transparent animationType="fade">
