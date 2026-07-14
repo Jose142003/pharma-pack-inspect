@@ -1,4 +1,14 @@
-export type ProductId = 'monthly_subscription' | 'annual_subscription';
+import { Platform } from 'react-native';
+import {
+  initConnection as expoInitConnection,
+  fetchProducts as expoFetchProducts,
+  requestPurchase as expoRequestPurchase,
+  finishTransaction as expoFinishTransaction,
+  getAvailablePurchases,
+} from 'expo-iap';
+import * as DB from '../database';
+
+export type ProductId = 'personal_unlock' | 'empresa_monthly' | 'empresa_annual';
 
 export type PurchaseState = 'purchased' | 'expired' | 'pending' | 'cancelled';
 
@@ -7,61 +17,128 @@ export interface SubscriptionProduct {
   title: string;
   description: string;
   price: string;
-  period: 'monthly' | 'annual';
+  period: 'once' | 'monthly' | 'annual';
 }
 
 export const SUBSCRIPTION_PRODUCTS: SubscriptionProduct[] = [
   {
-    id: 'monthly_subscription',
-    title: 'Suscripción Mensual',
-    description: 'Acceso completo a todas las funciones empresariales',
-    price: '$9.99',
+    id: 'personal_unlock',
+    title: 'Desbloqueo Personal',
+    description: 'Acceso de por vida a funciones Personal',
+    price: '$4.99',
+    period: 'once',
+  },
+  {
+    id: 'empresa_monthly',
+    title: 'Empresa Mensual',
+    description: 'Acceso completo empresarial por mes',
+    price: '$1.00',
     period: 'monthly',
   },
   {
-    id: 'annual_subscription',
-    title: 'Suscripción Anual',
-    description: 'Acceso completo con 2 meses gratis',
-    price: '$99.99',
+    id: 'empresa_annual',
+    title: 'Empresa Anual',
+    description: 'Acceso completo empresarial con 2 meses gratis',
+    price: '$10.00',
     period: 'annual',
   },
 ];
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || '';
-const USE_BACKEND = API_URL.length > 0 && API_URL !== 'http://localhost:3000';
+let connected = false;
 
-export async function verifyPurchase(
-  productId: ProductId,
-  purchaseToken: string,
-  userId?: string
-): Promise<boolean> {
-  if (!USE_BACKEND) return true;
-
+export async function initConnection(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
   try {
-    const response = await fetch(`${API_URL}/api/verify-receipt`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ productId, purchaseToken, userId }),
-    });
-    const data = await response.json();
-    return data.verified === true;
-  } catch {
+    await expoInitConnection();
+    connected = true;
     return true;
+  } catch {
+    console.warn('IAP connection failed');
+    return false;
   }
 }
 
-export async function getPurchaseState(
-  userId: string
-): Promise<PurchaseState> {
+export async function getAvailableProducts(): Promise<SubscriptionProduct[]> {
+  if (Platform.OS !== 'android' || !connected) return SUBSCRIPTION_PRODUCTS;
   try {
-    const response = await fetch(`${API_URL}/api/subscription/status`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId }),
+    const result = await expoFetchProducts({
+      skus: SUBSCRIPTION_PRODUCTS.map(p => p.id),
+      type: 'subs',
     });
-    const data = await response.json();
-    return data.active ? 'purchased' : 'expired';
+    if (!result || !Array.isArray(result) || result.length === 0) return SUBSCRIPTION_PRODUCTS;
+    return SUBSCRIPTION_PRODUCTS.map(p => {
+      const remote = result.find((r: any) => r.id === p.id);
+      return remote ? { ...p, price: (remote as any).displayPrice ?? p.price } : p;
+    });
   } catch {
-    return 'expired';
+    return SUBSCRIPTION_PRODUCTS;
   }
+}
+
+export async function purchaseProduct(productId: ProductId, userId: string): Promise<boolean> {
+  if (Platform.OS !== 'android' || !connected) {
+    await saveLocalPurchase(productId, userId);
+    return true;
+  }
+  try {
+    await expoRequestPurchase({
+      request: { google: { skus: [productId] } },
+      type: 'subs',
+    } as any);
+
+    await expoFinishTransaction({ purchase: null as any, isConsumable: false } as any);
+    await saveLocalPurchase(productId, userId);
+    return true;
+  } catch (e) {
+    console.warn('Purchase failed:', e);
+    return false;
+  }
+}
+
+export async function restorePurchases(userId: string): Promise<boolean> {
+  if (Platform.OS !== 'android' || !connected) {
+    const sub = await DB.getSubscription(userId);
+    return !!sub;
+  }
+  try {
+    const purchases = await getAvailablePurchases();
+    if (!purchases || purchases.length === 0) return false;
+
+    for (const purchase of purchases) {
+      const productId = (purchase as any).productId as ProductId;
+      if (SUBSCRIPTION_PRODUCTS.some(p => p.id === productId)) {
+        await saveLocalPurchase(productId, userId);
+      }
+    }
+    return true;
+  } catch (e) {
+    console.warn('Restore failed:', e);
+    return false;
+  }
+}
+
+async function saveLocalPurchase(productId: ProductId, userId: string): Promise<void> {
+  const now = Date.now();
+  const period = SUBSCRIPTION_PRODUCTS.find(p => p.id === productId)?.period;
+  let endDate = now;
+  if (period === 'monthly') endDate = now + 30 * 24 * 60 * 60 * 1000;
+  else if (period === 'annual') endDate = now + 365 * 24 * 60 * 60 * 1000;
+  else endDate = now + 365 * 24 * 60 * 60 * 1000;
+
+  await DB.saveSubscription(userId, productId, 'active', endDate);
+}
+
+export async function isPremiumActive(userId: string): Promise<boolean> {
+  const sub = await DB.getSubscription(userId);
+  if (!sub) return false;
+  if (sub.end_date < Date.now()) return false;
+  return sub.status === 'active';
+}
+
+export async function getPurchaseState(userId: string): Promise<PurchaseState> {
+  const sub = await DB.getSubscription(userId);
+  if (!sub) return 'expired';
+  if (sub.end_date < Date.now()) return 'expired';
+  if (sub.status === 'active') return 'purchased';
+  return sub.status as PurchaseState;
 }
