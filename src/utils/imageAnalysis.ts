@@ -8,6 +8,7 @@ import {
   SubjectAnalysis,
   SubjectLabels,
   DEFAULT_SUBJECT_LABELS,
+  DetectedColor,
 } from './analysisEngine';
 
 export interface InspectionResult {
@@ -26,7 +27,9 @@ export interface InspectionResult {
   color: {
     dominantColor: string;
     dominantColorHex: string;
+    detectedColors: DetectedColor[];
     colorConsistency: number;
+    isMulticolor: boolean;
     status: 'ok' | 'warning' | 'error';
   };
   seal: {
@@ -228,7 +231,9 @@ function fallbackColor(): InspectionResult['color'] {
   return {
     dominantColor: 'no analizado',
     dominantColorHex: '#000000',
+    detectedColors: [],
     colorConsistency: 0,
+    isMulticolor: false,
     status: 'error',
   };
 }

@@ -16,7 +16,10 @@ interface InspectionData {
   defect_types: string | null;
   defects_status: string;
   dominant_color: string;
+  dominant_color_hex: string | null;
+  detected_colors: string | null;
   color_consistency: number;
+  is_multicolor: number;
   color_status: string;
   seal_intact: number;
   seal_confidence: number;
@@ -87,7 +90,9 @@ export async function exportToTxt(
     `Estado: ${statusLabel(inspection.defects_status)}`,
     '',
     '--- Color ---',
-    `Dominante: ${inspection.dominant_color}`,
+    `Dominante: ${inspection.dominant_color} (${inspection.dominant_color_hex || ''})`,
+    inspection.is_multicolor ? `Empaque multicolor: Sí` : '',
+    inspection.detected_colors ? `Colores detectados: ${inspection.detected_colors}` : '',
     `Consistencia: ${(inspection.color_consistency * 100).toFixed(0)}%`,
     `Estado: ${statusLabel(inspection.color_status)}`,
     '',
@@ -172,7 +177,9 @@ export async function exportToPdf(
   <div class="row"><span class="label">Estado:</span><span class="badge" style="background:${statusColor(inspection.defects_status)}">${statusLabel(inspection.defects_status)}</span></div>
 
   <h2>Color</h2>
-  <div class="row"><span class="label">Dominante:</span><span class="value">${inspection.dominant_color}</span></div>
+  <div class="row"><span class="label">Dominante:</span><span class="value">${inspection.dominant_color} (${inspection.dominant_color_hex || ''})</span></div>
+  ${inspection.is_multicolor ? `<div class="row"><span class="label">Multicolor:</span><span class="value">Sí</span></div>` : ''}
+  ${inspection.detected_colors ? `<div class="row"><span class="label">Colores:</span><span class="value">${inspection.detected_colors}</span></div>` : ''}
   <div class="row"><span class="label">Consistencia:</span><span class="value">${(inspection.color_consistency * 100).toFixed(0)}%</span></div>
   <div class="row"><span class="label">Estado:</span><span class="badge" style="background:${statusColor(inspection.color_status)}">${statusLabel(inspection.color_status)}</span></div>
 

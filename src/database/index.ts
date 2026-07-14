@@ -97,6 +97,11 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
     `ALTER TABLE inspections ADD COLUMN gtin TEXT`,
     `ALTER TABLE inspections ADD COLUMN registration_number TEXT`,
     `ALTER TABLE inspections ADD COLUMN storage_conditions TEXT`,
+    `ALTER TABLE inspections ADD COLUMN dominant_color_hex TEXT`,
+    `ALTER TABLE inspections ADD COLUMN detected_colors TEXT`,
+    `ALTER TABLE inspections ADD COLUMN is_multicolor INTEGER DEFAULT 0`,
+    `ALTER TABLE inspections ADD COLUMN net_weight TEXT`,
+    `ALTER TABLE inspections ADD COLUMN volume TEXT`,
   ];
   for (const sql of migrations) {
     try {
@@ -163,6 +168,8 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
         gtin TEXT,
         registration_number TEXT,
         storage_conditions TEXT,
+        net_weight TEXT,
+        volume TEXT,
         industry TEXT NOT NULL DEFAULT 'pharmacy',
         created_at INTEGER NOT NULL
       )
@@ -289,6 +296,8 @@ export async function saveInspection(
     gtin?: string;
     registrationNumber?: string;
     storageConditions?: string;
+    netWeight?: string;
+    volume?: string;
   }
 ): Promise<number> {
   const database = await getDatabase();
@@ -297,14 +306,15 @@ export async function saveInspection(
       user_id, image_uri, image_local_path, image_uris, width, height,
       estimated_width_cm, estimated_height_cm, dimensions_status,
       has_defects, defect_count, defect_types, defects_status,
-      dominant_color, color_consistency, color_status,
+      dominant_color, dominant_color_hex, detected_colors, is_multicolor, color_consistency, color_status,
       seal_intact, seal_confidence, seal_status,
       barcode_detected, barcode_data, barcode_type, barcode_status,
       batch_number, product_name, notes,
       dosage_strength, dosage_form, active_ingredient,
       manufacturer, expiration_date, gtin, registration_number, storage_conditions,
+      net_weight, volume,
       overall_status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     userId,
     imageUri,
     options?.imageLocalPath ?? null,
@@ -319,6 +329,9 @@ export async function saveInspection(
     result.defects.defectTypes.length > 0 ? JSON.stringify(result.defects.defectTypes) : null,
     result.defects.status,
     result.color.dominantColor,
+    result.color.dominantColorHex,
+    result.color.detectedColors.length > 0 ? JSON.stringify(result.color.detectedColors) : null,
+    result.color.isMulticolor ? 1 : 0,
     result.color.colorConsistency,
     result.color.status,
     result.seal.sealIntact ? 1 : 0,
@@ -339,6 +352,8 @@ export async function saveInspection(
     options?.gtin ?? null,
     options?.registrationNumber ?? null,
     options?.storageConditions ?? null,
+    options?.netWeight ?? null,
+    options?.volume ?? null,
     result.overallStatus,
     Date.now()
   );
@@ -608,6 +623,8 @@ export interface StoredProduct {
   gtin: string | null;
   registration_number: string | null;
   storage_conditions: string | null;
+  net_weight: string | null;
+  volume: string | null;
   industry: string;
   created_at: number;
 }
@@ -632,13 +649,15 @@ export async function saveProduct(
     gtin?: string;
     registration_number?: string;
     storage_conditions?: string;
+    net_weight?: string;
+    volume?: string;
     industry?: string;
   }
 ): Promise<void> {
   const database = await getDatabase();
   await database.runAsync(
-    `INSERT OR REPLACE INTO products (barcode, product_name, manufacturer, active_ingredient, dosage_strength, dosage_form, gtin, registration_number, storage_conditions, industry, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO products (barcode, product_name, manufacturer, active_ingredient, dosage_strength, dosage_form, gtin, registration_number, storage_conditions, net_weight, volume, industry, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     barcode,
     data.product_name,
     data.manufacturer ?? null,
@@ -648,6 +667,8 @@ export async function saveProduct(
     data.gtin ?? null,
     data.registration_number ?? null,
     data.storage_conditions ?? null,
+    data.net_weight ?? null,
+    data.volume ?? null,
     data.industry ?? 'pharmacy',
     Date.now()
   );

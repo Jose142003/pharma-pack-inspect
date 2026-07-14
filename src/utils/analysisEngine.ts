@@ -1,7 +1,18 @@
+export interface DetectedColor {
+  name: string;
+  hex: string;
+  percentage: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
 export interface ColorAnalysis {
   dominantColor: string;
   dominantColorHex: string;
+  detectedColors: DetectedColor[];
   colorConsistency: number;
+  isMulticolor: boolean;
   status: 'ok' | 'warning' | 'error';
 }
 
@@ -151,6 +162,9 @@ export function analyzeColor(
   const bucketSize = 32;
   const maxBuckets = 256 / bucketSize;
   const buckets = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
+  const bucketR = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
+  const bucketG = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
+  const bucketB = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
 
   for (let i = 0; i < len; i += 4) {
     const r = pixels[i];
@@ -166,36 +180,86 @@ export function analyzeColor(
     const bi = (b / bucketSize) | 0;
     const idx = (ri * maxBuckets + gi) * maxBuckets + bi;
     buckets[idx] += 1;
+    bucketR[idx] += r;
+    bucketG[idx] += g;
+    bucketB[idx] += b;
   }
-
-  let maxCount = 0;
-  let maxIdx = 0;
-  const bucketLen = maxBuckets * maxBuckets * maxBuckets;
-  for (let i = 0; i < bucketLen; i++) {
-    if (buckets[i] > maxCount) {
-      maxCount = buckets[i];
-      maxIdx = i;
-    }
-  }
-
-  const domBi = maxIdx % maxBuckets;
-  const domGi = ((maxIdx / maxBuckets) | 0) % maxBuckets;
-  const domRi = ((maxIdx / (maxBuckets * maxBuckets)) | 0) % maxBuckets;
-
-  const domR = domRi * bucketSize + bucketSize / 2;
-  const domG = domGi * bucketSize + bucketSize / 2;
-  const domB = domBi * bucketSize + bucketSize / 2;
 
   const avgR = rSum / totalPixels;
   const avgG = gSum / totalPixels;
   const avgB = bSum / totalPixels;
 
   const dominantColor = rgbToColorName(avgR, avgG, avgB);
-
   const hexR = Math.round(avgR).toString(16).padStart(2, '0');
   const hexG = Math.round(avgG).toString(16).padStart(2, '0');
   const hexB = Math.round(avgB).toString(16).padStart(2, '0');
   const dominantColorHex = `#${hexR}${hexG}${hexB}`;
+
+  const bucketLen = maxBuckets * maxBuckets * maxBuckets;
+  const MIN_PERCENT = 3;
+  const detectedColors: DetectedColor[] = [];
+
+  const used = new Uint8Array(bucketLen);
+
+  for (let pass = 0; pass < 12; pass++) {
+    let maxCount = 0;
+    let maxIdx = -1;
+    for (let i = 0; i < bucketLen; i++) {
+      if (!used[i] && buckets[i] > maxCount) {
+        maxCount = buckets[i];
+        maxIdx = i;
+      }
+    }
+    if (maxIdx === -1) break;
+
+    const pct = (buckets[maxIdx] / totalPixels) * 100;
+    if (pct < MIN_PERCENT) break;
+
+    used[maxIdx] = 1;
+
+    const r = bucketR[maxIdx] / buckets[maxIdx];
+    const g = bucketG[maxIdx] / buckets[maxIdx];
+    const b = bucketB[maxIdx] / buckets[maxIdx];
+
+    for (let i = 0; i < bucketLen; i++) {
+      if (used[i]) continue;
+      const bi = i % maxBuckets;
+      const gi = ((i / maxBuckets) | 0) % maxBuckets;
+      const ri = ((i / (maxBuckets * maxBuckets)) | 0) % maxBuckets;
+      const dr = ri * bucketSize + bucketSize / 2 - r;
+      const dg = gi * bucketSize + bucketSize / 2 - g;
+      const db = bi * bucketSize + bucketSize / 2 - b;
+      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (dist < 35) {
+        buckets[maxIdx] += buckets[i];
+        bucketR[maxIdx] += bucketR[i];
+        bucketG[maxIdx] += bucketG[i];
+        bucketB[maxIdx] += bucketB[i];
+        buckets[i] = 0;
+        used[i] = 1;
+      }
+    }
+
+    const finalR = bucketR[maxIdx] / buckets[maxIdx];
+    const finalG = bucketG[maxIdx] / buckets[maxIdx];
+    const finalB = bucketB[maxIdx] / buckets[maxIdx];
+    const name = rgbToColorName(finalR, finalG, finalB);
+    const fhexR = Math.round(finalR).toString(16).padStart(2, '0');
+    const fhexG = Math.round(finalG).toString(16).padStart(2, '0');
+    const fhexB = Math.round(finalB).toString(16).padStart(2, '0');
+
+    detectedColors.push({
+      name,
+      hex: `#${fhexR}${fhexG}${fhexB}`,
+      percentage: Math.round(pct * 10) / 10,
+      r: Math.round(finalR),
+      g: Math.round(finalG),
+      b: Math.round(finalB),
+    });
+  }
+
+  detectedColors.sort((a, b) => b.percentage - a.percentage);
+  const isMulticolor = detectedColors.length >= 3;
 
   let variance = 0;
   for (let i = 0; i < len; i += 4) {
@@ -214,7 +278,14 @@ export function analyzeColor(
   if (rounded < 0.5) status = 'error';
   else if (rounded < 0.75) status = 'warning';
 
-  return { dominantColor, dominantColorHex, colorConsistency: rounded, status };
+  return {
+    dominantColor,
+    dominantColorHex,
+    detectedColors,
+    colorConsistency: rounded,
+    isMulticolor,
+    status,
+  };
 }
 
 export function analyzeDefects(

@@ -35,6 +35,9 @@ interface InspectionRow {
   defect_types: string | null;
   defects_status: string;
   dominant_color: string;
+  dominant_color_hex: string | null;
+  detected_colors: string | null;
+  is_multicolor: number;
   color_consistency: number;
   color_status: string;
   seal_intact: number;
@@ -55,6 +58,8 @@ interface InspectionRow {
   gtin: string | null;
   registration_number: string | null;
   storage_conditions: string | null;
+  net_weight: string | null;
+  volume: string | null;
   overall_status: string;
   created_at: number;
 }

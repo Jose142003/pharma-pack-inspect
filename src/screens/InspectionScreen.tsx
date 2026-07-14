@@ -50,6 +50,25 @@ interface PhotoEntry {
 
 const SIDE_LABELS = ['Frente', 'Posterior', 'Lateral Izq.', 'Lateral Der.'];
 
+function mergeDetectedColors(colorArrays: import('../utils/analysisEngine').DetectedColor[][]): import('../utils/analysisEngine').DetectedColor[] {
+  const merged = new Map<string, { name: string; hex: string; percentage: number; r: number; g: number; b: number; count: number }>();
+  for (const colors of colorArrays) {
+    for (const c of colors) {
+      const existing = merged.get(c.hex);
+      if (existing) {
+        existing.percentage += c.percentage;
+        existing.count++;
+      } else {
+        merged.set(c.hex, { ...c, count: 1 });
+      }
+    }
+  }
+  return Array.from(merged.values())
+    .map(c => ({ ...c, percentage: Math.round((c.percentage / Math.max(1, c.count)) * 10) / 10 }))
+    .sort((a, b) => b.percentage - a.percentage)
+    .slice(0, 10);
+}
+
 function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: string; possibleDetectionLabel: string; notDetectionLabel: string }): InspectionResult | null {
   const results = photos.map(p => p.result).filter(Boolean) as InspectionResult[];
   if (results.length === 0) return null;
@@ -85,7 +104,9 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
     color: {
       dominantColor: results.map(r => r.color.dominantColor).filter((v, i, a) => a.indexOf(v) === i).join(', '),
       dominantColorHex: results[0]?.color.dominantColorHex ?? '#000000',
+      detectedColors: mergeDetectedColors(results.map(r => r.color.detectedColors)),
       colorConsistency: +(results.reduce((sum, r) => sum + r.color.colorConsistency, 0) / results.length).toFixed(2),
+      isMulticolor: results.some(r => r.color.isMulticolor),
       status: results.map(r => r.color.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     seal: {
@@ -161,6 +182,8 @@ export default function InspectionScreen({ navigation }: Props) {
   const [gtin, setGtin] = useState('');
   const [registrationNumber, setRegistrationNumber] = useState('');
   const [storageConditions, setStorageConditions] = useState('');
+  const [netWeight, setNetWeight] = useState('');
+  const [volume, setVolume] = useState('');
   const photoCount = photos.length;
   const s = useMemo(() => makeStyles(theme), [theme]);
 
@@ -301,6 +324,8 @@ export default function InspectionScreen({ navigation }: Props) {
         if (!gtin && fp.gtin) setGtin(fp.gtin);
         if (!registrationNumber && fp.registration_number) setRegistrationNumber(fp.registration_number);
         if (!storageConditions && fp.storage_conditions) setStorageConditions(fp.storage_conditions);
+        if (!netWeight && fp.net_weight) setNetWeight(fp.net_weight);
+        if (!volume && fp.volume) setVolume(fp.volume);
       }
 
       if (finalResult && barcodeData.current && !gtin) {
@@ -357,6 +382,8 @@ export default function InspectionScreen({ navigation }: Props) {
           gtin: gtin || undefined,
           registrationNumber: registrationNumber || undefined,
           storageConditions: storageConditions || undefined,
+          netWeight: netWeight || undefined,
+          volume: volume || undefined,
         }
       );
       setSavedInspectionId(id);
@@ -365,7 +392,7 @@ export default function InspectionScreen({ navigation }: Props) {
     } catch {
       Alert.alert('Error', 'No se pudo guardar la inspección');
     }
-  }, [user, analyzedResult, photos, batchNumber, productName, notes, dosageStrength, dosageForm, activeIngredient, manufacturer, expirationDate, gtin, registrationNumber, storageConditions, refreshInspectionCount]);
+  }, [user, analyzedResult, photos, batchNumber, productName, notes, dosageStrength, dosageForm, activeIngredient, manufacturer, expirationDate, gtin, registrationNumber, storageConditions, netWeight, volume, refreshInspectionCount]);
 
   const handleSaveToCatalog = useCallback(async () => {
     const barcode = barcodeData.current?.data;
@@ -384,6 +411,8 @@ export default function InspectionScreen({ navigation }: Props) {
         gtin: gtin.trim() || undefined,
         registration_number: registrationNumber.trim() || undefined,
         storage_conditions: storageConditions.trim() || undefined,
+        net_weight: netWeight.trim() || undefined,
+        volume: volume.trim() || undefined,
         industry: industry.id,
       });
       foundProductRef.current = {
@@ -396,6 +425,8 @@ export default function InspectionScreen({ navigation }: Props) {
         gtin: gtin.trim() || null,
         registration_number: registrationNumber.trim() || null,
         storage_conditions: storageConditions.trim() || null,
+        net_weight: netWeight.trim() || null,
+        volume: volume.trim() || null,
         industry: industry.id,
         created_at: Date.now(),
       };
@@ -460,6 +491,10 @@ export default function InspectionScreen({ navigation }: Props) {
     if ('activeIngredient' in extracted && extracted.activeIngredient) setActiveIngredient(extracted.activeIngredient as string);
     if ('dosageStrength' in extracted && extracted.dosageStrength) setDosageStrength(extracted.dosageStrength as string);
     if ('registrationNumber' in extracted && extracted.registrationNumber) setRegistrationNumber(extracted.registrationNumber as string);
+    if ('dosageForm' in extracted && extracted.dosageForm) setDosageForm(extracted.dosageForm as string);
+    if ('storageConditions' in extracted && extracted.storageConditions) setStorageConditions(extracted.storageConditions as string);
+    if ('netWeight' in extracted && extracted.netWeight) setNetWeight(extracted.netWeight as string);
+    if ('volume' in extracted && extracted.volume) setVolume(extracted.volume as string);
     setShowTextInput(false);
     setRawTextInput('');
     Alert.alert('Datos extraidos', 'Se completaron los campos disponibles con la informacion del empaque.');
@@ -598,11 +633,24 @@ export default function InspectionScreen({ navigation }: Props) {
               </ResultCard>
 
               <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                   <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: analyzedResult.color.dominantColorHex, borderWidth: 1, borderColor: theme.border, marginRight: 8 }} />
                   <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor} ({analyzedResult.color.dominantColorHex})</Text>
                 </View>
                 <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
+                {analyzedResult.color.isMulticolor ? (
+                  <Text style={[s.resultText, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>Empaque multicolor detectado</Text>
+                ) : null}
+                {analyzedResult.color.detectedColors.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, gap: 6 }}>
+                    {analyzedResult.color.detectedColors.map((c, i) => (
+                      <View key={i} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: theme.border }}>
+                        <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: c.hex, marginRight: 5, borderWidth: 0.5, borderColor: theme.border }} />
+                        <Text style={{ fontSize: 11, color: theme.text }}>{c.name} {c.percentage}%</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </ResultCard>
 
               <ResultCard title="Integridad del Sello" status={analyzedResult.seal.status}>
@@ -746,6 +794,10 @@ export default function InspectionScreen({ navigation }: Props) {
           </View>
           <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('registrationNumber')} placeholderTextColor={theme.textSecondary} value={registrationNumber} onChangeText={setRegistrationNumber} />
           <TextInput style={s.medInput} placeholder={extraFieldPlaceholder('storageConditions')} placeholderTextColor={theme.textSecondary} value={storageConditions} onChangeText={setStorageConditions} />
+          <View style={s.medRow}>
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('netWeight') || 'Peso / Contenido neto'} placeholderTextColor={theme.textSecondary} value={netWeight} onChangeText={setNetWeight} />
+            <TextInput style={[s.medInput, s.medInputHalf]} placeholder={extraFieldPlaceholder('volume') || 'Volumen (ml, L, oz)'} placeholderTextColor={theme.textSecondary} value={volume} onChangeText={setVolume} />
+          </View>
           <TextInput style={[s.medInput, s.medInputMultiline]} placeholder="Notas (opcional)" placeholderTextColor={theme.textSecondary} value={notes} onChangeText={setNotes} multiline numberOfLines={2} />
         </ScrollView>
       )}
