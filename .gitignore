@@ -34,6 +34,9 @@ yarn-error.*
 .env
 .env*.local
 
+# legacy backend (removed, all local now)
+backend/
+
 # Android signing
 android/app/*.keystore
 android/app/*.jks
