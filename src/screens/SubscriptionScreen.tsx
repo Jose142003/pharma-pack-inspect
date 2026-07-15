@@ -43,14 +43,6 @@ export default function SubscriptionScreen({ onSubscribed }: Props) {
     recommended: p.id === 'empresa_monthly',
   }));
 
-  function getEndDateForPlan(productId: ProductId): number {
-    const now = new Date();
-    const plan = products.find(p => p.id === productId);
-    if (plan?.period === 'annual') return new Date(now.getFullYear() + 1, now.getMonth(), 1).getTime();
-    if (plan?.period === 'monthly') return new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
-    return new Date(now.getFullYear() + 10, now.getMonth(), 1).getTime();
-  }
-
   async function handleSubscribe() {
     if (!user) { Alert.alert('Error', 'Debes iniciar sesión primero'); return; }
     setSubscribing(true);
@@ -60,33 +52,8 @@ export default function SubscriptionScreen({ onSubscribed }: Props) {
         onSubscribedRef.current();
         if (navigation.canGoBack()) navigation.goBack();
       } else {
-        Alert.alert(
-          'Google Play no disponible',
-          'No se pudo conectar con Google Play. ¿Deseas activar modo prueba?',
-          [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Activar prueba', onPress: async () => {
-              const DB = await import('../database');
-              await DB.saveSubscription(user.id, selectedPlan, 'active', getEndDateForPlan(selectedPlan));
-              onSubscribedRef.current();
-              if (navigation.canGoBack()) navigation.goBack();
-            }},
-          ]
-        );
+        Alert.alert('Compra cancelada', 'No se pudo completar la compra. Intenta de nuevo.');
       }
-    } catch (e) {
-      Alert.alert('Error', 'No se pudo procesar: ' + (e instanceof Error ? e.message : String(e)));
-    } finally { setSubscribing(false); }
-  }
-
-  async function handleSkip() {
-    if (!user) return;
-    setSubscribing(true);
-    try {
-      const DB = await import('../database');
-      await DB.saveSubscription(user.id, 'free_trial', 'trial', Date.now() + 7 * 24 * 60 * 60 * 1000);
-      onSubscribedRef.current();
-      if (navigation.canGoBack()) navigation.goBack();
     } catch (e) {
       Alert.alert('Error', 'No se pudo procesar: ' + (e instanceof Error ? e.message : String(e)));
     } finally { setSubscribing(false); }
@@ -152,10 +119,6 @@ export default function SubscriptionScreen({ onSubscribed }: Props) {
         <Text style={s.subscribeText}>{subscribing ? 'Procesando...' : `Suscribirse por ${selectedPlanData.price}`}</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={s.skipButton} onPress={handleSkip} disabled={subscribing} activeOpacity={0.7}>
-        <Text style={s.skipText}>Probar 7 días gratis</Text>
-      </TouchableOpacity>
-
       <TouchableOpacity style={s.restoreButton} onPress={handleRestore} disabled={subscribing} activeOpacity={0.7}>
         <MaterialIcons name="restore" size={16} color={theme.textSecondary} />
         <Text style={s.restoreText}>Restaurar compra</Text>
@@ -189,8 +152,6 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
     featureText: { fontSize: 13, color: theme.textSecondary, flex: 1 },
     subscribeButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: theme.primary, padding: 16, borderRadius: 14, marginTop: 8, gap: 8 },
     subscribeText: { color: '#fff', fontSize: 17, fontWeight: '700' },
-    skipButton: { padding: 14, alignItems: 'center', marginTop: 4 },
-    skipText: { fontSize: 14, color: theme.textSecondary, fontWeight: '500' },
     restoreButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 12, gap: 6 },
     restoreText: { fontSize: 13, color: theme.textSecondary },
     secureText: { fontSize: 11, color: theme.textSecondary, textAlign: 'center', marginTop: 16, lineHeight: 16 },

@@ -85,13 +85,22 @@ export async function initConnection(): Promise<boolean> {
 export async function getAvailableProducts(): Promise<SubscriptionProduct[]> {
   if (Platform.OS !== 'android' || !connected) return SUBSCRIPTION_PRODUCTS;
   try {
-    const result = await expoFetchProducts({
-      skus: SUBSCRIPTION_PRODUCTS.map(p => p.id),
-      type: 'subs',
-    });
-    if (!result || !Array.isArray(result) || result.length === 0) return SUBSCRIPTION_PRODUCTS;
+    const subsSkus = SUBSCRIPTION_PRODUCTS.filter(p => p.period !== 'once').map(p => p.id);
+    const inappSkus = SUBSCRIPTION_PRODUCTS.filter(p => p.period === 'once').map(p => p.id);
+
+    const remoteAll: any[] = [];
+    if (subsSkus.length > 0) {
+      const subs = await expoFetchProducts({ skus: subsSkus, type: 'subs' });
+      if (Array.isArray(subs)) remoteAll.push(...subs);
+    }
+    if (inappSkus.length > 0) {
+      const inapp = await expoFetchProducts({ skus: inappSkus, type: 'in-app' });
+      if (Array.isArray(inapp)) remoteAll.push(...inapp);
+    }
+
+    if (remoteAll.length === 0) return SUBSCRIPTION_PRODUCTS;
     return SUBSCRIPTION_PRODUCTS.map(p => {
-      const remote = result.find((r: any) => r.id === p.id);
+      const remote = remoteAll.find((r: any) => r.id === p.id);
       return remote ? { ...p, price: (remote as any).displayPrice ?? p.price } : p;
     });
   } catch {
@@ -101,15 +110,17 @@ export async function getAvailableProducts(): Promise<SubscriptionProduct[]> {
 
 export async function purchaseProduct(productId: ProductId, userId: string): Promise<boolean> {
   if (Platform.OS !== 'android' || !connected) {
-    await saveLocalPurchase(productId, userId);
-    return true;
+    return false;
   }
   try {
+    const product = SUBSCRIPTION_PRODUCTS.find(p => p.id === productId);
+    const productType = product?.period === 'once' ? 'in-app' : 'subs';
+
     const result = new Promise<boolean>((resolve) => {
       pendingResolve = resolve;
       expoRequestPurchase({
         request: { google: { skus: [productId] } },
-        type: 'subs',
+        type: productType,
       } as any).catch((e) => {
         console.warn('requestPurchase error:', e);
         if (pendingResolve) { pendingResolve(false); pendingResolve = null; }

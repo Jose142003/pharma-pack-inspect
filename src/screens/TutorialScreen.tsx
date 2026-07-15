@@ -48,7 +48,7 @@ export default function TutorialScreen() {
 
   const TUTORIAL_STEPS = [
     ...industry.tutorialSteps.map((s) => ({
-      icon: s.icon as 'camera-alt' | 'analytics' | 'chat',
+      icon: s.icon as 'camera-alt' | 'analytics' | 'sticky-note-2' | 'bar-chart',
       title: s.title,
       description: s.description,
     })),

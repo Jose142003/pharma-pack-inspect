@@ -4,7 +4,7 @@ import AppNavigator from './src/navigation/AppNavigator';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 
 Sentry.init({
-  dsn: '', // Add your Sentry DSN here: https://sentry.io
+  dsn: __DEV__ ? '' : 'https://YOUR_DSN@sentry.io/YOUR_PROJECT_ID',
   tracesSampleRate: 0.2,
   environment: __DEV__ ? 'development' : 'production',
 });

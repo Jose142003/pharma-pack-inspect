@@ -12,6 +12,9 @@ import {
   TextInput,
   Image,
   FlatList,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import {
   CameraView,
@@ -20,7 +23,8 @@ import {
   BarcodeScanningResult,
 } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { Paths, File } from 'expo-file-system';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { Paths, File, readAsStringAsync, EncodingType } from 'expo-file-system';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useIndustry } from '../context/IndustryContext';
@@ -121,16 +125,16 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
       status: results.map(r => r.barcode.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     subjectType: {
-      isMedication: results.every(r => r.subjectType.isMedication),
+      isMedication: avgConfidence >= 15,
       confidence: avgConfidence,
-      label: worstSubject === 'error'
-        ? industry.notDetectionLabel
-        : worstSubject === 'warning'
+      label: totalTextRegions >= 3
+        ? industry.detectionLabel
+        : worstSubject === 'error'
           ? industry.possibleDetectionLabel
           : industry.detectionLabel,
       hasTextRegions: results.some(r => r.subjectType.hasTextRegions),
       textRegionCount: totalTextRegions,
-      status: worstSubject,
+      status: avgConfidence >= 30 ? 'ok' : avgConfidence >= 15 ? 'warning' : 'error',
     },
     overallStatus: 'ok',
   };
@@ -184,6 +188,9 @@ export default function InspectionScreen({ navigation }: Props) {
   const [storageConditions, setStorageConditions] = useState('');
   const [netWeight, setNetWeight] = useState('');
   const [volume, setVolume] = useState('');
+  const [showUrlModal, setShowUrlModal] = useState(false);
+  const [urlInput, setUrlInput] = useState('');
+  const [downloading, setDownloading] = useState(false);
   const photoCount = photos.length;
   const s = useMemo(() => makeStyles(theme), [theme]);
 
@@ -269,6 +276,66 @@ export default function InspectionScreen({ navigation }: Props) {
     }
   }, [photos.length]);
 
+  const pickFromUrl = useCallback(async () => {
+    let url = urlInput.trim();
+    if (!url) { Alert.alert('Error', 'Pega una URL válida'); return; }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      Alert.alert('Error', 'La URL debe comenzar con http:// o https://');
+      return;
+    }
+
+    setDownloading(true);
+    try {
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+          'Accept': 'image/*, application/octet-stream, */*',
+        },
+        redirect: 'follow',
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const buffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 100) throw new Error('Archivo demasiado pequeño o no es imagen');
+
+      const tmpFile = new File(Paths.cache, `url_img_${Date.now()}.jpg`);
+      await tmpFile.write(bytes);
+
+      const manipulated = await manipulateAsync(
+        tmpFile.uri,
+        [{ resize: { width: 800 } }],
+        { compress: 0.85, format: SaveFormat.JPEG, base64: true }
+      );
+
+      let localPath: string | undefined;
+      try {
+        localPath = await copyToPermanent(manipulated.uri);
+      } catch {
+        console.warn('No se pudo copiar imagen URL');
+      }
+
+      const newPhoto: PhotoEntry = {
+        uri: localPath || manipulated.uri,
+        width: manipulated.width,
+        height: manipulated.height,
+        base64: manipulated.base64 || undefined,
+        localPath,
+        sideLabel: SIDE_LABELS[photos.length] || `Foto ${photos.length + 1}`,
+      };
+
+      setPhotos(prev => [...prev, newPhoto]);
+      setShowUrlModal(false);
+      setUrlInput('');
+    } catch (error) {
+      console.error('Error descargando imagen:', error);
+      const msg = error instanceof Error ? error.message : String(error);
+      Alert.alert('Error', `No se pudo descargar la imagen.\n${msg}`);
+    } finally {
+      setDownloading(false);
+    }
+  }, [urlInput, photos.length]);
+
   const removePhoto = useCallback((index: number) => {
     setPhotos(prev => prev.filter((_, i) => i !== index));
   }, []);
@@ -335,7 +402,8 @@ export default function InspectionScreen({ navigation }: Props) {
       const firstPhoto = updatedPhotos[0];
       if (firstPhoto) {
         try {
-          const ocrResult = await recognizeText(firstPhoto.uri);
+          const bounds = firstPhoto.result?.productBounds;
+          const ocrResult = await recognizeText(firstPhoto.uri, bounds);
           if (ocrResult) {
             if (ocrResult.productName) setProductName(ocrResult.productName);
             if (ocrResult.activeIngredient) setActiveIngredient(ocrResult.activeIngredient);
@@ -372,14 +440,19 @@ export default function InspectionScreen({ navigation }: Props) {
   }, [photos, industry, productName, batchNumber, manufacturer]);
 
   const handleSaveInspection = useCallback(async () => {
-    if (!user || !analyzedResult || photos.length === 0) return;
+    if (!user || !analyzedResult || photos.length === 0) {
+      if (!user) Alert.alert('Error', 'No hay sesión activa');
+      else if (!analyzedResult) Alert.alert('Error', 'Primero debes analizar la imagen');
+      else if (photos.length === 0) Alert.alert('Error', 'Debes tomar al menos una foto');
+      return;
+    }
     try {
       const allUris = photos.map(p => p.uri);
       const id = await saveInspection(
         user.id,
         photos[0].uri,
-        photos[0].width,
-        photos[0].height,
+        photos[0].width || 480,
+        photos[0].height || 640,
         analyzedResult,
         {
           imageLocalPath: photos[0].localPath,
@@ -402,8 +475,9 @@ export default function InspectionScreen({ navigation }: Props) {
       setSavedInspectionId(id);
       refreshInspectionCount().catch(() => {});
       Alert.alert('Guardado', 'Inspección guardada correctamente');
-    } catch {
-      Alert.alert('Error', 'No se pudo guardar la inspección');
+    } catch (e: any) {
+      console.error('Error guardando inspección:', e?.message || e);
+      Alert.alert('Error', `No se pudo guardar: ${e?.message || 'error desconocido'}`);
     }
   }, [user, analyzedResult, photos, batchNumber, productName, notes, dosageStrength, dosageForm, activeIngredient, manufacturer, expirationDate, gtin, registrationNumber, storageConditions, netWeight, volume, refreshInspectionCount]);
 
@@ -554,8 +628,6 @@ export default function InspectionScreen({ navigation }: Props) {
         .filter(m => m.status === 'error').length >= 3
     : false;
 
-  const isSubjectError = analyzedResult?.subjectType.status === 'error';
-
   if (analyzedResult) {
     const statusColor =
       analyzedResult.overallStatus === 'ok'
@@ -591,16 +663,7 @@ export default function InspectionScreen({ navigation }: Props) {
             {photos.length} foto{photos.length !== 1 ? 's' : ''} analizada{photos.length !== 1 ? 's' : ''}
           </Text>
 
-          {isSubjectError && (
-            <View style={[s.statusBanner, { backgroundColor: theme.error, marginBottom: 12 }]}>
-              <MaterialIcons name="cancel" size={24} color="#fff" />
-              <Text style={[s.statusText, { fontSize: 14 }]}>
-                ERROR: La imagen no corresponde a un {industry.productLabel.toLowerCase()} válido.
-              </Text>
-            </View>
-          )}
-
-          {allAnalysisError && !isSubjectError && (
+          {allAnalysisError && (
             <View style={[s.statusBanner, { backgroundColor: theme.warning, marginBottom: 12 }]}>
               <MaterialIcons name="info" size={24} color="#fff" />
               <Text style={[s.statusText, { fontSize: 14 }]}>
@@ -618,7 +681,7 @@ export default function InspectionScreen({ navigation }: Props) {
             ))}
           </View>
 
-          {!isSubjectError && (productName || batchNumber || activeIngredient || dosageStrength || manufacturer) && (
+          {(productName || batchNumber || activeIngredient || dosageStrength || manufacturer) && (
             <View style={s.metaSummary}>
               {productName ? <Text style={s.metaSummaryText}>Producto: {productName}</Text> : null}
               {activeIngredient ? <Text style={s.metaSummaryText}>Ingrediente: {activeIngredient}</Text> : null}
@@ -628,58 +691,54 @@ export default function InspectionScreen({ navigation }: Props) {
             </View>
           )}
 
-          {!isSubjectError && (
-            <>
-              <ResultCard title="Dimensiones" status={analyzedResult.dimensions.status}>
-                <Text style={s.resultText}>Ancho: {analyzedResult.dimensions.estimatedWidth} cm</Text>
-                <Text style={s.resultText}>Alto: {analyzedResult.dimensions.estimatedHeight} cm</Text>
-              </ResultCard>
+          <ResultCard title="Dimensiones" status={analyzedResult.dimensions.status}>
+            <Text style={s.resultText}>Ancho: {analyzedResult.dimensions.estimatedWidth} cm</Text>
+            <Text style={s.resultText}>Alto: {analyzedResult.dimensions.estimatedHeight} cm</Text>
+          </ResultCard>
 
-              <ResultCard title="Defectos Visuales" status={analyzedResult.defects.status}>
-                {analyzedResult.defects.hasDefects ? (
-                  <Text style={s.resultText}>
-                    Se detectaron {analyzedResult.defects.defectCount} defecto(s): {analyzedResult.defects.defectTypes.join(', ')}
-                  </Text>
-                ) : (
-                  <Text style={s.resultText}>No se detectaron defectos visibles</Text>
-                )}
-              </ResultCard>
+          <ResultCard title="Defectos Visuales" status={analyzedResult.defects.status}>
+            {analyzedResult.defects.hasDefects ? (
+              <Text style={s.resultText}>
+                Se detectaron {analyzedResult.defects.defectCount} defecto(s): {analyzedResult.defects.defectTypes.join(', ')}
+              </Text>
+            ) : (
+              <Text style={s.resultText}>No se detectaron defectos visibles</Text>
+            )}
+          </ResultCard>
 
-              <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-                  <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: analyzedResult.color.dominantColorHex, borderWidth: 1, borderColor: theme.border, marginRight: 8 }} />
-                  <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor} ({analyzedResult.color.dominantColorHex})</Text>
-                </View>
-                <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
-                {analyzedResult.color.isMulticolor ? (
-                  <Text style={[s.resultText, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>Empaque multicolor detectado</Text>
-                ) : null}
-                {analyzedResult.color.detectedColors.length > 0 ? (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, gap: 6 }}>
-                    {analyzedResult.color.detectedColors.map((c, i) => (
-                      <View key={i} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: theme.border }}>
-                        <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: c.hex, marginRight: 5, borderWidth: 0.5, borderColor: theme.border }} />
-                        <Text style={{ fontSize: 11, color: theme.text }}>{c.name} {c.percentage}%</Text>
-                      </View>
-                    ))}
+          <ResultCard title="Color y Etiquetado" status={analyzedResult.color.status}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+              <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: analyzedResult.color.dominantColorHex, borderWidth: 1, borderColor: theme.border, marginRight: 8 }} />
+              <Text style={s.resultText}>Color dominante: {analyzedResult.color.dominantColor} ({analyzedResult.color.dominantColorHex})</Text>
+            </View>
+            <Text style={s.resultText}>Consistencia: {(analyzedResult.color.colorConsistency * 100).toFixed(0)}%</Text>
+            {analyzedResult.color.isMulticolor ? (
+              <Text style={[s.resultText, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>Empaque multicolor detectado</Text>
+            ) : null}
+            {analyzedResult.color.detectedColors.length > 0 ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, gap: 6 }}>
+                {analyzedResult.color.detectedColors.map((c, i) => (
+                  <View key={i} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: theme.border }}>
+                    <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: c.hex, marginRight: 5, borderWidth: 0.5, borderColor: theme.border }} />
+                    <Text style={{ fontSize: 11, color: theme.text }}>{c.name} {c.percentage}%</Text>
                   </View>
-                ) : null}
-              </ResultCard>
+                ))}
+              </View>
+            ) : null}
+          </ResultCard>
 
-              <ResultCard title="Integridad del Sello" status={analyzedResult.seal.status}>
-                <Text style={s.resultText}>Sello: {analyzedResult.seal.sealIntact ? 'Intacto ✓' : 'Posible daño ✗'}</Text>
-                <Text style={s.resultText}>Confianza: {(analyzedResult.seal.confidence * 100).toFixed(0)}%</Text>
-              </ResultCard>
+          <ResultCard title="Integridad del Sello" status={analyzedResult.seal.status}>
+            <Text style={s.resultText}>Sello: {analyzedResult.seal.sealIntact ? 'Intacto ✓' : 'Posible daño ✗'}</Text>
+            <Text style={s.resultText}>Confianza: {(analyzedResult.seal.confidence * 100).toFixed(0)}%</Text>
+          </ResultCard>
 
-              <ResultCard title="Código de Barras" status={analyzedResult.barcode.status}>
-                {analyzedResult.barcode.detected ? (
-                  <Text style={s.resultText}>Tipo: {analyzedResult.barcode.type ?? 'N/A'} - Dato: {analyzedResult.barcode.data ?? 'N/A'}</Text>
-                ) : (
-                  <Text style={s.resultText}>No se detectó código de barras</Text>
-                )}
-              </ResultCard>
-            </>
-          )}
+          <ResultCard title="Código de Barras" status={analyzedResult.barcode.status}>
+            {analyzedResult.barcode.detected ? (
+              <Text style={s.resultText}>Tipo: {analyzedResult.barcode.type ?? 'N/A'} - Dato: {analyzedResult.barcode.data ?? 'N/A'}</Text>
+            ) : (
+              <Text style={s.resultText}>No se detectó código de barras</Text>
+            )}
+          </ResultCard>
 
           <ResultCard title="Tipo de Sujeto" status={analyzedResult.subjectType.status}>
             <Text style={s.resultText}>{analyzedResult.subjectType.label}</Text>
@@ -687,11 +746,6 @@ export default function InspectionScreen({ navigation }: Props) {
             {analyzedResult.subjectType.textRegionCount > 0 && (
               <Text style={s.resultText}>
                 {analyzedResult.subjectType.textRegionCount} área(s) con texto detectada(s)
-              </Text>
-            )}
-            {!analyzedResult.subjectType.isMedication && analyzedResult.subjectType.status === 'error' && (
-              <Text style={[s.resultText, { color: theme.error, marginTop: 4 }]}>
-                No es un empaque de {industry.productLabel.toLowerCase()} válido
               </Text>
             )}
           </ResultCard>
@@ -710,7 +764,7 @@ export default function InspectionScreen({ navigation }: Props) {
             </View>
           )}
 
-          {!isSubjectError && (!savedInspectionId ? (
+          {!savedInspectionId ? (
             <TouchableOpacity style={s.saveButton} onPress={handleSaveInspection} activeOpacity={0.7}>
               <MaterialIcons name="save" size={20} color="#fff" />
               <Text style={s.saveButtonText}>Guardar Inspección</Text>
@@ -720,7 +774,7 @@ export default function InspectionScreen({ navigation }: Props) {
               <MaterialIcons name="check-circle" size={20} color="#fff" />
               <Text style={s.saveButtonText}>Guardado ✓</Text>
             </View>
-          ))}
+          )}
           <TouchableOpacity style={s.newInspectionButton} onPress={resetInspection} activeOpacity={0.7}>
             <MaterialIcons name="camera-alt" size={20} color="#fff" />
             <Text style={s.newInspectionText}>Nueva Inspección</Text>
@@ -731,6 +785,7 @@ export default function InspectionScreen({ navigation }: Props) {
   }
 
   return (
+    <>
     <SafeAreaView style={[s.container, { backgroundColor: '#000' }]}>
       <View style={s.header}>
         <TouchableOpacity onPress={() => photos.length > 0 ? resetInspection() : navigation.goBack()}>
@@ -878,9 +933,14 @@ export default function InspectionScreen({ navigation }: Props) {
 
         <View style={s.controls}>
           {photoCount > 0 && photoCount < 4 && (
-            <TouchableOpacity style={s.controlButton} onPress={pickFromGallery}>
-              <MaterialIcons name="photo-library" size={24} color="#fff" />
-            </TouchableOpacity>
+            <>
+              <TouchableOpacity style={s.controlButton} onPress={pickFromGallery}>
+                <MaterialIcons name="photo-library" size={24} color="#fff" />
+              </TouchableOpacity>
+              <TouchableOpacity style={s.controlButton} onPress={() => setShowUrlModal(true)}>
+                <MaterialIcons name="link" size={24} color="#fff" />
+              </TouchableOpacity>
+            </>
           )}
 
           {photoCount < 4 ? (
@@ -915,6 +975,9 @@ export default function InspectionScreen({ navigation }: Props) {
               <TouchableOpacity style={s.controlButton} onPress={pickFromGallery}>
                 <MaterialIcons name="photo-library" size={26} color="#fff" />
               </TouchableOpacity>
+              <TouchableOpacity style={s.controlButton} onPress={() => setShowUrlModal(true)}>
+                <MaterialIcons name="link" size={26} color="#fff" />
+              </TouchableOpacity>
               <TouchableOpacity style={s.controlButton} onPress={toggleCameraFacing}>
                 <MaterialIcons name="flip-camera-android" size={28} color="#fff" />
               </TouchableOpacity>
@@ -930,6 +993,53 @@ export default function InspectionScreen({ navigation }: Props) {
       )}
 
     </SafeAreaView>
+
+    <Modal visible={showUrlModal} transparent animationType="fade" onRequestClose={() => !downloading && setShowUrlModal(false)}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.urlModalOverlay}>
+        <View style={s.urlModalContent}>
+          <View style={s.urlModalHeader}>
+            <MaterialIcons name="link" size={24} color={theme.primary} />
+            <Text style={[s.urlModalTitle, { color: theme.text }]}>Importar imagen de URL</Text>
+          </View>
+          <Text style={[s.urlModalHint, { color: theme.textSecondary }]}>
+            Pega la URL directa de una imagen (Google, Amazon, etc.). Se descargará automáticamente.
+          </Text>
+          <TextInput
+            style={[s.urlModalInput, { borderColor: theme.border, color: theme.text, backgroundColor: theme.background }]}
+            placeholder="https://ejemplo.com/imagen.jpg"
+            placeholderTextColor={theme.textSecondary}
+            value={urlInput}
+            onChangeText={setUrlInput}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            editable={!downloading}
+            numberOfLines={2}
+          />
+          <View style={s.urlModalButtons}>
+            <TouchableOpacity
+              style={[s.urlModalBtn, { backgroundColor: theme.border }]}
+              onPress={() => { setShowUrlModal(false); setUrlInput(''); }}
+              disabled={downloading}
+            >
+              <Text style={[s.urlModalBtnText, { color: theme.text }]}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.urlModalBtn, { backgroundColor: theme.primary, opacity: downloading || !urlInput.trim() ? 0.5 : 1 }]}
+              onPress={pickFromUrl}
+              disabled={downloading || !urlInput.trim()}
+            >
+              {downloading ? (
+                <ActivityIndicator size={18} color="#fff" />
+              ) : (
+                <Text style={s.urlModalBtnText}>Importar</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+    </>
   );
 }
 
@@ -1085,4 +1195,21 @@ const makeStyles = (theme: ReturnType<typeof useTheme>['theme']) => StyleSheet.c
     flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center',
   },
   textExtractBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  urlModalOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: 20,
+  },
+  urlModalContent: {
+    backgroundColor: theme.surface, borderRadius: 16, padding: 20, width: '100%', maxWidth: 400,
+  },
+  urlModalHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  urlModalTitle: { fontSize: 17, fontWeight: '700' },
+  urlModalHint: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
+  urlModalInput: {
+    borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14, marginBottom: 14,
+  },
+  urlModalButtons: { flexDirection: 'row', gap: 10 },
+  urlModalBtn: {
+    flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center',
+  },
+  urlModalBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
 });

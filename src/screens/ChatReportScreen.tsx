@@ -77,7 +77,7 @@ export default function ChatReportScreen({ navigation, route }: Props) {
         },
       });
       Alert.alert('Guardado', 'Reporte guardado en notas', [
-        { text: 'Ver notas', onPress: () => navigation.replace('Chat') },
+        { text: 'Ver notas', onPress: () => navigation.replace('Notes') },
       ]);
     } catch {
       Alert.alert('Error', 'No se pudo guardar el reporte en notas');

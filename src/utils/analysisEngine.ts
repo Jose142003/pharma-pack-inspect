@@ -1,3 +1,10 @@
+export interface ProductBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface DetectedColor {
   name: string;
   hex: string;
@@ -33,6 +40,142 @@ export interface AnalysisResult {
   color: ColorAnalysis;
   defects: DefectAnalysis;
   seal: SealAnalysis;
+}
+
+function colorDist(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number): number {
+  return Math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2);
+}
+
+function sampleBorderColors(pixels: Uint8Array, width: number, height: number): { r: number; g: number; b: number }[] {
+  const samples: { r: number; g: number; b: number }[] = [];
+  const step = Math.max(1, Math.floor(Math.min(width, height) / 40));
+  for (let x = 0; x < width; x += step) {
+    const topIdx = x * 4;
+    samples.push({ r: pixels[topIdx], g: pixels[topIdx + 1], b: pixels[topIdx + 2] });
+    const botIdx = ((height - 1) * width + x) * 4;
+    samples.push({ r: pixels[botIdx], g: pixels[botIdx + 1], b: pixels[botIdx + 2] });
+  }
+  for (let y = 0; y < height; y += step) {
+    const leftIdx = (y * width) * 4;
+    samples.push({ r: pixels[leftIdx], g: pixels[leftIdx + 1], b: pixels[leftIdx + 2] });
+    const rightIdx = (y * width + width - 1) * 4;
+    samples.push({ r: pixels[rightIdx], g: pixels[rightIdx + 1], b: pixels[rightIdx + 2] });
+  }
+  return samples;
+}
+
+function findBackgroundColor(pixels: Uint8Array, width: number, height: number): { r: number; g: number; b: number } {
+  const samples = sampleBorderColors(pixels, width, height);
+  if (samples.length === 0) return { r: 255, g: 255, b: 255 };
+
+  const buckets = new Map<string, { r: number; g: number; b: number; count: number }>();
+  const BUCKET = 20;
+  for (const s of samples) {
+    const key = `${(s.r / BUCKET) | 0},${(s.g / BUCKET) | 0},${(s.b / BUCKET) | 0}`;
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.r += s.r;
+      existing.g += s.g;
+      existing.b += s.b;
+      existing.count++;
+    } else {
+      buckets.set(key, { r: s.r, g: s.g, b: s.b, count: 1 });
+    }
+  }
+
+  let best = { r: 255, g: 255, b: 255, count: 0 };
+  for (const b of buckets.values()) {
+    if (b.count > best.count) best = b;
+  }
+  return { r: Math.round(best.r / best.count), g: Math.round(best.g / best.count), b: Math.round(best.b / best.count) };
+}
+
+export function findProductBounds(pixels: Uint8Array, width: number, height: number): ProductBounds {
+  const bg = findBackgroundColor(pixels, width, height);
+  const TOLERANCE = 45;
+  const SAMPLE_STEP = 2;
+  const EDGE_RATIO = 0.06;
+
+  const isBg = (idx: number) => {
+    const off = idx * 4;
+    return colorDist(pixels[off], pixels[off + 1], pixels[off + 2], bg.r, bg.g, bg.b) < TOLERANCE;
+  };
+
+  const countNonBgInRow = (y: number) => {
+    let count = 0;
+    for (let x = 0; x < width; x += SAMPLE_STEP) {
+      if (!isBg(y * width + x)) count++;
+    }
+    return count;
+  };
+
+  const countNonBgInCol = (x: number) => {
+    let count = 0;
+    for (let y = 0; y < height; y += SAMPLE_STEP) {
+      if (!isBg(y * width + x)) count++;
+    }
+    return count;
+  };
+
+  const neededInRow = Math.ceil((width / SAMPLE_STEP) * EDGE_RATIO);
+  const neededInCol = Math.ceil((height / SAMPLE_STEP) * EDGE_RATIO);
+
+  let top = 0;
+  for (let y = 0; y < height; y++) {
+    if (countNonBgInRow(y) >= neededInRow) { top = y; break; }
+    if (y === height - 1) top = 0;
+  }
+
+  let bottom = height - 1;
+  for (let y = height - 1; y >= 0; y--) {
+    if (countNonBgInRow(y) >= neededInRow) { bottom = y; break; }
+    if (y === 0) bottom = height - 1;
+  }
+
+  let left = 0;
+  for (let x = 0; x < width; x++) {
+    if (countNonBgInCol(x) >= neededInCol) { left = x; break; }
+    if (x === width - 1) left = 0;
+  }
+
+  let right = width - 1;
+  for (let x = width - 1; x >= 0; x--) {
+    if (countNonBgInCol(x) >= neededInCol) { right = x; break; }
+    if (x === 0) right = width - 1;
+  }
+
+  const PAD_RATIO = 0.03;
+  const padX = Math.floor((right - left) * PAD_RATIO);
+  const padY = Math.floor((bottom - top) * PAD_RATIO);
+  left = Math.max(0, left - padX);
+  top = Math.max(0, top - padY);
+  right = Math.min(width - 1, right + padX);
+  bottom = Math.min(height - 1, bottom + padY);
+
+  const cropW = right - left + 1;
+  const cropH = bottom - top + 1;
+
+  if (cropW < width * 0.3 || cropH < height * 0.3) {
+    return { x: 0, y: 0, w: width, h: height };
+  }
+
+  return { x: left, y: top, w: cropW, h: cropH };
+}
+
+export function cropPixels(
+  pixels: Uint8Array,
+  srcWidth: number,
+  _srcHeight: number,
+  bounds: ProductBounds
+): { cropped: Uint8Array; width: number; height: number } {
+  const { x: bx, y: by, w: bw, h: bh } = bounds;
+  const cropped = new Uint8Array(bw * bh * 4);
+  for (let row = 0; row < bh; row++) {
+    const srcStart = ((by + row) * srcWidth + bx) * 4;
+    const dstStart = row * bw * 4;
+    cropped.set(pixels.subarray(srcStart, srcStart + bw * 4), dstStart);
+  }
+  return { cropped, width: bw, height: bh };
 }
 
 function rgbToColorName(r: number, g: number, b: number): string {
@@ -108,30 +251,41 @@ function rgbToColorName(r: number, g: number, b: number): string {
     if (isDark && saturation < 0.5) return 'oliva';
     return 'amarillo';
   }
-  if (hue < 80) {
+  if (hue < 75) {
     if (isDark) return 'oliva';
     return 'verde claro';
   }
-  if (hue < 150) {
+  if (hue < 100) {
     if (isDark) return 'verde oscuro';
     if (isLight) return 'verde claro';
     return 'verde';
   }
-  if (hue < 170) {
+  if (hue < 130) {
+    if (isDark) return 'verde oscuro';
+    if (isLight) return 'verde claro';
+    return 'verde';
+  }
+  if (hue < 155) {
+    if (isDark) return 'verde azulado';
     if (isLight) return 'turquesa claro';
     return 'turquesa';
   }
-  if (hue < 195) {
-    if (isDark) return 'azul oscuro';
+  if (hue < 175) {
+    if (isDark) return 'azul verdoso';
     if (isLight) return 'celeste';
     return 'cian';
+  }
+  if (hue < 200) {
+    if (isDark) return 'azul oscuro';
+    if (isLight) return 'azul claro';
+    return 'azul';
   }
   if (hue < 230) {
     if (isDark) return 'azul oscuro';
     if (isLight) return 'azul claro';
     return 'azul';
   }
-  if (hue < 270) {
+  if (hue < 260) {
     if (isDark) return 'azul marino';
     if (isLight) return 'lavanda';
     return 'azul';
@@ -159,7 +313,7 @@ export function analyzeColor(
   const len = totalPixels * 4;
 
   let rSum = 0, gSum = 0, bSum = 0;
-  const bucketSize = 32;
+  const bucketSize = 24;
   const maxBuckets = 256 / bucketSize;
   const buckets = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
   const bucketR = new Float32Array(maxBuckets * maxBuckets * maxBuckets);
@@ -195,8 +349,10 @@ export function analyzeColor(
   const hexB = Math.round(avgB).toString(16).padStart(2, '0');
   const dominantColorHex = `#${hexR}${hexG}${hexB}`;
 
+  const isNeutralDominant = ['blanco', 'gris', 'gris claro', 'gris oscuro', 'negro'].includes(dominantColor);
+
   const bucketLen = maxBuckets * maxBuckets * maxBuckets;
-  const MIN_PERCENT = 3;
+  const MIN_PERCENT = 0.8;
   const detectedColors: DetectedColor[] = [];
 
   const used = new Uint8Array(bucketLen);
@@ -230,7 +386,7 @@ export function analyzeColor(
       const dg = gi * bucketSize + bucketSize / 2 - g;
       const db = bi * bucketSize + bucketSize / 2 - b;
       const dist = Math.sqrt(dr * dr + dg * dg + db * db);
-      if (dist < 35) {
+      if (dist < 22) {
         buckets[maxIdx] += buckets[i];
         bucketR[maxIdx] += bucketR[i];
         bucketG[maxIdx] += bucketG[i];
@@ -259,7 +415,7 @@ export function analyzeColor(
   }
 
   detectedColors.sort((a, b) => b.percentage - a.percentage);
-  const isMulticolor = detectedColors.length >= 3;
+  const isMulticolor = detectedColors.length >= 2;
 
   let variance = 0;
   for (let i = 0; i < len; i += 4) {
@@ -278,9 +434,19 @@ export function analyzeColor(
   if (rounded < 0.5) status = 'error';
   else if (rounded < 0.75) status = 'warning';
 
+  let productColor = dominantColor;
+  let productHex = dominantColorHex;
+  if (isNeutralDominant && detectedColors.length > 0) {
+    const nonNeutral = detectedColors.find(c => !['blanco', 'gris', 'gris claro', 'gris oscuro', 'negro', 'crema'].includes(c.name));
+    if (nonNeutral) {
+      productColor = nonNeutral.name;
+      productHex = nonNeutral.hex;
+    }
+  }
+
   return {
-    dominantColor,
-    dominantColorHex,
+    dominantColor: productColor,
+    dominantColorHex: productHex,
     detectedColors,
     colorConsistency: rounded,
     isMulticolor,
@@ -346,24 +512,24 @@ export function analyzeDefects(
   const edgeDensity = edgeCount / totalPixels;
   const defectTypes: string[] = [];
 
-  let edgeWarn = 0.45;
-  let edgeErr = 0.5;
-  let contrastWarn = 70;
-  let contrastErr = 80;
-  let edgeDetailWarn = 0.38;
+  let edgeWarn = 0.6;
+  let edgeErr = 0.72;
+  let contrastWarn = 110;
+  let contrastErr = 140;
+  let edgeDetailWarn = 0.52;
 
   if (industryId === 'pharmacy') {
-    edgeWarn = 0.35;
-    edgeErr = 0.42;
-    edgeDetailWarn = 0.3;
-    contrastWarn = 60;
-    contrastErr = 72;
+    edgeWarn = 0.55;
+    edgeErr = 0.68;
+    edgeDetailWarn = 0.48;
+    contrastWarn = 100;
+    contrastErr = 130;
   } else if (industryId === 'markets') {
-    edgeWarn = 0.48;
-    edgeErr = 0.55;
-    edgeDetailWarn = 0.4;
-    contrastWarn = 75;
-    contrastErr = 85;
+    edgeWarn = 0.62;
+    edgeErr = 0.75;
+    edgeDetailWarn = 0.54;
+    contrastWarn = 120;
+    contrastErr = 145;
   }
 
   if (edgeDensity > edgeWarn) defectTypes.push('alta densidad de bordes - posible deterioro superficial');
@@ -458,7 +624,7 @@ export function analyzeSubjectType(
   const w = width;
   const edgeMap = new Uint8Array(totalPixels);
   let totalEdgeStrength = 0;
-  const edgeThreshold = 30;
+  const edgeThreshold = 20;
 
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
@@ -480,7 +646,7 @@ export function analyzeSubjectType(
   let textRegionCount = 0;
   let inTextRow = false;
   let rowTextCount = 0;
-  const minTextRows = 3;
+  const minTextRows = 2;
 
   for (let y = 2; y < h - 2; y++) {
     let edgeCountInRow = 0;
@@ -488,7 +654,7 @@ export function analyzeSubjectType(
       if (edgeMap[y * w + x] > edgeThreshold) edgeCountInRow++;
     }
     const rowEdgeDensity = edgeCountInRow / w;
-    if (rowEdgeDensity > 0.08 && rowEdgeDensity < 0.5) {
+    if (rowEdgeDensity > 0.05 && rowEdgeDensity < 0.6) {
       rowTextCount++;
       if (!inTextRow) inTextRow = true;
     } else {
@@ -513,21 +679,29 @@ export function analyzeSubjectType(
 
   let score = 0;
 
-  if (edgeDensity > 0.02 && edgeDensity < 0.4) score += 25;
-  else if (edgeDensity >= 0.4 && edgeDensity < 0.55) score += 10;
-  else if (edgeDensity >= 0.55) score -= 10;
-  else score -= 5;
+  if (edgeDensity > 0.01) score += 15;
 
-  if (stdDev > 25) score += 25;
-  else if (stdDev > 15) score += 10;
-  else score -= 5;
+  if (stdDev > 20) score += 15;
+  else if (stdDev > 10) score += 8;
 
-  if (textRegionCount >= 2) score += 30;
-  else if (textRegionCount === 1) score += 20;
-  else score += 5;
+  if (textRegionCount >= 5) score += 40;
+  else if (textRegionCount >= 3) score += 30;
+  else if (textRegionCount >= 1) score += 20;
+  else score += 0;
 
-  if (colorVariety >= 2 && colorVariety <= 30) score += 20;
-  else score -= 5;
+  if (colorVariety >= 2) score += 10;
+  if (colorVariety >= 4) score += 5;
+
+  if (width > 100 && height > 100) score += 10;
+
+  let hasProductColor = false;
+  for (let i = 0; i < len; i += 4 * 8) {
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    if (max - min > 30 && max > 50) { hasProductColor = true; break; }
+  }
+  if (hasProductColor) score += 10;
 
   const isMedication = score >= threshold;
   const confidence = Math.max(0, Math.min(100, score));
@@ -539,8 +713,8 @@ export function analyzeSubjectType(
     const okThreshold = threshold + 15;
     status = score >= okThreshold ? 'ok' : 'warning';
   } else {
-    label = labels.notDetected;
-    status = 'error';
+    label = labels.possible;
+    status = 'warning';
   }
 
   return {
@@ -567,15 +741,15 @@ export function analyzeSeal(
     gray[i] = (pixels[off] * 77 + pixels[off + 1] * 150 + pixels[off + 2] * 29) >> 8;
   }
 
-  let marginXRatio = 0.2;
-  let marginYRatio = 0.15;
+  let marginXRatio = 0.32;
+  let marginYRatio = 0.25;
 
   if (industryId === 'pharmacy') {
-    marginXRatio = 0.25;
-    marginYRatio = 0.2;
+    marginXRatio = 0.38;
+    marginYRatio = 0.3;
   } else if (industryId === 'markets') {
-    marginXRatio = 0.15;
-    marginYRatio = 0.12;
+    marginXRatio = 0.28;
+    marginYRatio = 0.22;
   }
 
   const mx = Math.floor(width * marginXRatio);

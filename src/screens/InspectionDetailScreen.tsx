@@ -277,10 +277,10 @@ export default function InspectionDetailScreen() {
       )}
 
       <TouchableOpacity
-        style={[s.chatButton]}
+        style={[s.notesButton]}
         onPress={() => {
           if (!canExport) { showUpgradeAlert(); return; }
-          navigation.navigate('ChatReport', { inspectionId: inspection.id });
+          navigation.navigate('NoteReport', { inspectionId: inspection.id });
         }}
         activeOpacity={0.7}
       >
@@ -382,7 +382,7 @@ function makeStyles(theme: ReturnType<typeof useTheme>['theme']) {
       marginTop: 8,
       gap: 8,
     },
-    chatButton: {
+    notesButton: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',

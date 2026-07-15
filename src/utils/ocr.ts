@@ -1,3 +1,6 @@
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { ProductBounds } from './analysisEngine';
+
 export interface ExtractedMedicationData {
   productName: string;
   activeIngredient: string;
@@ -145,130 +148,78 @@ export function extractProductData(text: string): ExtractedProductData {
   };
 }
 
-export async function recognizeText(_imageUri: string): Promise<ExtractedMedicationData | null> {
+let TextRecognitionModule: any = null;
+let moduleLoadAttempted = false;
+
+async function getTextRecognition() {
+  if (moduleLoadAttempted) return TextRecognitionModule;
+  moduleLoadAttempted = true;
   try {
-    const { manipulateAsync, SaveFormat } = await import('expo-image-manipulator');
-    const { decode: jpegDecode } = await import('jpeg-js');
+    TextRecognitionModule = (await import('@react-native-ml-kit/text-recognition')).default;
+  } catch {
+    TextRecognitionModule = null;
+  }
+  return TextRecognitionModule;
+}
 
-    const manipulated = await manipulateAsync(_imageUri, [{ resize: { width: 640 } }], { compress: 0.6, format: SaveFormat.JPEG, base64: true });
-    const b64 = manipulated.base64;
-    if (!b64) return null;
+export async function recognizeText(imageUri: string, bounds?: ProductBounds): Promise<ExtractedMedicationData | null> {
+  try {
+    const TextRecognition = await getTextRecognition();
+    if (!TextRecognition) return null;
 
-    const binaryStr = atob(b64);
-    const len = binaryStr.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) bytes[i] = binaryStr.charCodeAt(i);
-
-    const raw = jpegDecode(bytes, { useTArray: true });
-    if (!raw || !raw.data) return null;
-
-    const { width, height, data } = raw;
-
-    const textGrid: boolean[][] = [];
-    const blockSize = 8;
-    const cols = Math.floor(width / blockSize);
-    const rows = Math.floor(height / blockSize);
-    for (let by = 0; by < rows; by++) {
-      textGrid[by] = [];
-      for (let bx = 0; bx < cols; bx++) {
-        let transitions = 0;
-        let darkPixels = 0;
-        for (let y = by * blockSize; y < (by + 1) * blockSize && y < height; y++) {
-          for (let x = bx * blockSize; x < (bx + 1) * blockSize && x < width; x++) {
-            const idx = (y * width + x) * 4;
-            const gray = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-            if (gray < 100) darkPixels++;
-            if (x > bx * blockSize) {
-              const prevIdx = (y * width + (x - 1)) * 4;
-              const prevGray = (data[prevIdx] + data[prevIdx + 1] + data[prevIdx + 2]) / 3;
-              if (Math.abs(gray - prevGray) > 40) transitions++;
-            }
-          }
-        }
-        const ratio = darkPixels / (blockSize * blockSize);
-        const transRatio = transitions / blockSize;
-        textGrid[by][bx] = ratio > 0.12 && ratio < 0.7 && transRatio > 0.25;
+    let targetUri = imageUri;
+    if (bounds && bounds.w > 0 && bounds.h > 0) {
+      try {
+        const cropped = await manipulateAsync(
+          imageUri,
+          [{
+            crop: {
+              originX: bounds.x,
+              originY: bounds.y,
+              width: bounds.w,
+              height: bounds.h,
+            },
+          }],
+          { compress: 0.85, format: SaveFormat.JPEG }
+        );
+        targetUri = cropped.uri;
+      } catch {
+        targetUri = imageUri;
       }
     }
 
-    const visited: boolean[][] = [];
-    for (let i = 0; i < rows; i++) { visited[i] = []; for (let j = 0; j < cols; j++) visited[i][j] = false; }
+    const result = await TextRecognition.recognize(targetUri);
+    if (!result || !result.text || result.text.trim().length === 0) return null;
 
-    const textLines: { minY: number; maxY: number; minX: number; maxX: number; blocks: number }[] = [];
-    for (let by = 0; by < rows; by++) {
-      for (let bx = 0; bx < cols; bx++) {
-        if (textGrid[by][bx] && !visited[by][bx]) {
-          let minX = bx, maxX = bx, minY = by, maxY = by, count = 0;
-          const queue: [number, number][] = [[by, bx]];
-          visited[by][bx] = true;
-          while (queue.length > 0) {
-            const [cy, cx] = queue.shift()!;
-            count++;
-            minX = Math.min(minX, cx); maxX = Math.max(maxX, cx);
-            minY = Math.min(minY, cy); maxY = Math.max(maxY, cy);
-            for (const [dy, dx] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
-              const ny = cy + dy, nx = cx + dx;
-              if (ny >= 0 && ny < rows && nx >= 0 && nx < cols && textGrid[ny][nx] && !visited[ny][nx]) {
-                visited[ny][nx] = true;
-                queue.push([ny, nx]);
-              }
-            }
-          }
-          if (count >= 3) {
-            textLines.push({
-              minY: minY * blockSize,
-              maxY: (maxY + 1) * blockSize,
-              minX: minX * blockSize,
-              maxX: (maxX + 1) * blockSize,
-              blocks: count,
-            });
-          }
-        }
-      }
-    }
+    const fullText = result.text.trim();
+    const parsed = extractProductData(fullText);
 
-    if (textLines.length === 0) return null;
-
-    textLines.sort((a, b) => a.minY - b.minY);
-
-    const mergedLines: typeof textLines = [];
-    for (const line of textLines) {
-      const last = mergedLines[mergedLines.length - 1];
-      if (last && Math.abs(last.maxY - line.minY) < 20 &&
-          Math.abs(last.minX - line.minX) < 60 &&
-          Math.abs((last.maxY - last.minY) - (line.maxY - line.minY)) < 12) {
-        last.minY = Math.min(last.minY, line.minY);
-        last.maxY = Math.max(last.maxY, line.maxY);
-        last.minX = Math.min(last.minX, line.minX);
-        last.maxX = Math.max(last.maxX, line.maxX);
-        last.blocks += line.blocks;
-      } else {
-        mergedLines.push({ ...line });
-      }
-    }
-
-    const lineCount = mergedLines.length;
-    const textDensity = mergedLines.reduce((s, l) => s + l.blocks, 0) / (lineCount || 1);
-
-    const fullText = mergedLines.map((l, i) =>
-      `[line-${i + 1}:y${l.minY}-${l.maxY}:w${l.maxX - l.minX}px]`
-    ).join('\n');
-
-    if (lineCount < 2) return null;
+    const batchNumbers = extractPatterns(fullText, BATCH_PATTERNS);
+    const dates = extractPatterns(fullText, DATE_PATTERNS);
+    const gtins = extractPatterns(fullText, GTIN_PATTERNS);
+    const manufacturers = extractPatterns(fullText, MANUFACTURER_PATTERNS);
+    const productNames = extractPatterns(fullText, PRODUCT_NAME_PATTERNS);
+    const activeIngredients = extractPatterns(fullText, ACTIVE_INGREDIENT_PATTERNS);
+    const dosages = extractPatterns(fullText, DOSAGE_PATTERNS);
+    const registrations = extractPatterns(fullText, REGISTRATION_PATTERNS);
+    const storages = extractPatterns(fullText, STORAGE_PATTERNS);
+    const forms = extractPatterns(fullText, DOSAGE_FORM_PATTERNS);
+    const volumes = extractPatterns(fullText, VOLUME_PATTERNS);
+    const weights = extractPatterns(fullText, NET_WEIGHT_PATTERNS);
 
     return {
-      productName: '',
-      activeIngredient: '',
-      dosageStrength: '',
-      dosageForm: '',
-      manufacturer: '',
-      batchNumber: '',
-      expirationDate: '',
-      registrationNumber: '',
-      gtin: '',
-      volume: '',
-      netWeight: '',
-      storageConditions: '',
+      productName: productNames[0] || parsed.productName || '',
+      activeIngredient: activeIngredients[0] || '',
+      dosageStrength: dosages[0] || '',
+      dosageForm: forms[0] || parsed.dosageForm || '',
+      manufacturer: manufacturers[0] || parsed.manufacturer || '',
+      batchNumber: batchNumbers[0] || parsed.batchNumber || '',
+      expirationDate: dates[0] || parsed.expirationDate || '',
+      registrationNumber: registrations[0] || '',
+      gtin: gtins[0] || parsed.gtin || '',
+      volume: volumes[0] || parsed.volume || '',
+      netWeight: weights[0] || parsed.netWeight || '',
+      storageConditions: storages[0] || parsed.storageConditions || '',
       fullText,
     };
   } catch {

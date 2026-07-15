@@ -124,7 +124,7 @@ export default function ChatScreen({ navigation }: Props) {
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
         <Text style={s.headerTitle}>Notas</Text>
-        <TouchableOpacity onPress={() => navigation.navigate('ChatReport')}>
+        <TouchableOpacity onPress={() => navigation.navigate('NoteReport')}>
           <MaterialIcons name="note-add" size={24} color={theme.primary} />
         </TouchableOpacity>
       </View>

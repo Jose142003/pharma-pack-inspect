@@ -14,8 +14,8 @@ import SettingsScreen from '../screens/SettingsScreen';
 import HistoryScreen from '../screens/HistoryScreen';
 import InspectionDetailScreen from '../screens/InspectionDetailScreen';
 import LockScreen from '../screens/LockScreen';
-import ChatScreen from '../screens/ChatScreen';
-import ChatReportScreen from '../screens/ChatReportScreen';
+import NotesScreen from '../screens/ChatScreen';
+import NoteReportScreen from '../screens/ChatReportScreen';
 import StatsScreen from '../screens/StatsScreen';
 import SubscriptionScreen from '../screens/SubscriptionScreen';
 import ExpiringScreen from '../screens/ExpiringScreen';
@@ -184,8 +184,8 @@ export default function AppNavigator() {
               options={{ headerShown: false }}
             />
             <Stack.Screen
-              name="Chat"
-              component={ChatScreen}
+              name="Notes"
+              component={NotesScreen}
               options={{
                 headerShown: true,
                 title: 'Notas',
@@ -194,8 +194,8 @@ export default function AppNavigator() {
               }}
             />
             <Stack.Screen
-              name="ChatReport"
-              component={ChatReportScreen}
+              name="NoteReport"
+              component={NoteReportScreen}
               options={{
                 headerShown: true,
                 title: 'Nueva nota',

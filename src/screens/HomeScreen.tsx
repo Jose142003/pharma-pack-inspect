@@ -34,7 +34,7 @@ const MENU_ITEMS = [
     icon: 'sticky-note-2' as const,
     title: 'Notas',
     description: 'Notas y reportes guardados',
-    screen: 'Chat' as const,
+    screen: 'Notes' as const,
     colorKey: 'primary' as const,
   },
   {

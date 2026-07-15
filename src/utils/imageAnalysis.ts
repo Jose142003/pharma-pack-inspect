@@ -5,6 +5,9 @@ import {
   analyzeDefects,
   analyzeSeal,
   analyzeSubjectType,
+  findProductBounds,
+  cropPixels,
+  ProductBounds,
   SubjectAnalysis,
   SubjectLabels,
   DEFAULT_SUBJECT_LABELS,
@@ -44,63 +47,116 @@ export interface InspectionResult {
     status: 'ok' | 'warning' | 'error';
   };
   subjectType: SubjectAnalysis;
+  productBounds?: ProductBounds;
   overallStatus: 'ok' | 'warning' | 'error';
 }
 
 function base64ToBytes(base64: string): Uint8Array {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const cleaned = base64.replace(/=+$/, '');
-  const length = cleaned.length;
-  const bytes: number[] = [];
-
-  for (let i = 0; i < length; i += 4) {
-    const a = chars.indexOf(cleaned[i]);
-    const b = chars.indexOf(cleaned[i + 1]);
-    const c = chars.indexOf(cleaned[i + 2]);
-    const d = chars.indexOf(cleaned[i + 3]);
-    if (a === -1 || b === -1) break;
-    bytes.push((a << 2) | (b >> 4));
-    if (c !== -1) {
-      bytes.push(((b & 15) << 4) | (c >> 2));
+  try {
+    const cleaned = base64.replace(/\s/g, '');
+    const binaryStr = atob(cleaned);
+    const len = binaryStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
     }
-    if (d !== -1) {
-      bytes.push(((c & 3) << 6) | d);
+    return bytes;
+  } catch {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const cleaned = base64.replace(/[^A-Za-z0-9+/]/g, '').replace(/=+$/, '');
+    const length = cleaned.length;
+    const bytes: number[] = [];
+    for (let i = 0; i < length; i += 4) {
+      const a = chars.indexOf(cleaned[i]);
+      const b = chars.indexOf(cleaned[i + 1] ?? '');
+      const c = chars.indexOf(cleaned[i + 2] ?? '');
+      const d = chars.indexOf(cleaned[i + 3] ?? '');
+      if (a === -1 || b === -1) break;
+      bytes.push((a << 2) | (b >> 4));
+      if (c !== -1) bytes.push(((b & 15) << 4) | (c >> 2));
+      if (d !== -1) bytes.push(((c & 3) << 6) | d);
     }
+    return new Uint8Array(bytes);
   }
-
-  return new Uint8Array(bytes);
 }
 
-async function performAnalysis(base64Jpeg: string, industryId?: string) {
-  const bytes = base64ToBytes(base64Jpeg);
-
-  let decoded: { data: Uint8Array; width: number; height: number };
+async function tryDecode(base64Jpeg: string): Promise<{ data: Uint8Array; width: number; height: number } | null> {
   try {
-    decoded = jpegDecode(bytes, {
+    const bytes = base64ToBytes(base64Jpeg);
+    if (bytes.length < 100) return null;
+    const decoded = jpegDecode(bytes, {
       useTArray: true,
       formatAsRGBA: true,
       tolerantDecoding: true,
     });
+    if (!decoded.data || decoded.width < 2 || decoded.height < 2) return null;
+    return decoded;
   } catch {
-    return { needsFallback: true as const };
+    return null;
+  }
+}
+
+async function performAnalysis(base64Jpeg: string, industryId?: string) {
+  let decoded = await tryDecode(base64Jpeg);
+
+  if (!decoded) {
+    return { needsFallback: true as const, decodeFailed: true as const };
   }
 
-  if (!decoded.data || decoded.width < 2 || decoded.height < 2) {
-    return { needsFallback: true as const };
-  }
+  const bounds = findProductBounds(decoded.data, decoded.width, decoded.height);
+  const { cropped, width: cw, height: ch } = cropPixels(decoded.data, decoded.width, decoded.height, bounds);
 
   return {
     needsFallback: false as const,
+    decodeFailed: false as const,
     decoded: decoded.data,
     decodedWidth: decoded.width,
     decodedHeight: decoded.height,
-    color: analyzeColor(decoded.data, decoded.width, decoded.height),
-    defects: analyzeDefects(decoded.data, decoded.width, decoded.height, industryId),
-    seal: analyzeSeal(decoded.data, decoded.width, decoded.height, industryId),
+    cropped,
+    croppedWidth: cw,
+    croppedHeight: ch,
+    bounds,
+    color: analyzeColor(cropped, cw, ch),
+    defects: analyzeDefects(cropped, cw, ch, industryId),
+    seal: analyzeSeal(cropped, cw, ch, industryId),
   };
 }
 
 // __DEV__ is a global replaced by Metro bundler in production builds
+
+async function tryAnalyzeWithQuality(
+  imageUri: string,
+  quality: number,
+  resizeWidth: number,
+  industryId?: string,
+  subjectLabels?: SubjectLabels,
+): Promise<{
+  color: InspectionResult['color'];
+  defects: InspectionResult['defects'];
+  seal: InspectionResult['seal'];
+  subject: SubjectAnalysis;
+  bounds?: ProductBounds;
+} | null> {
+  try {
+    const resized = await manipulateAsync(
+      imageUri,
+      [{ resize: { width: resizeWidth } }],
+      { base64: true, format: SaveFormat.JPEG, compress: quality }
+    );
+    if (!resized.base64) return null;
+    const analysis = await performAnalysis(resized.base64, industryId);
+    if (analysis.needsFallback) return null;
+    return {
+      color: analysis.color,
+      defects: analysis.defects,
+      seal: analysis.seal,
+      subject: analyzeSubjectType(analysis.cropped, analysis.croppedWidth, analysis.croppedHeight, subjectLabels),
+      bounds: analysis.bounds,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function analyzeImage(
   imageUri: string,
@@ -110,57 +166,37 @@ export async function analyzeImage(
   subjectLabels: SubjectLabels = DEFAULT_SUBJECT_LABELS,
   industryId?: string
 ): Promise<InspectionResult> {
-  const threshold = industryId === 'pharmacy' ? 35 : industryId === 'markets' ? 20 : 15;
   const dimensionsResult = analyzeDimensions(width, height);
 
-  let defectsResult: InspectionResult['defects'];
-  let colorResult: InspectionResult['color'];
-  let sealResult: InspectionResult['seal'];
+  let colorResult: InspectionResult['color'] = fallbackColorPartial();
+  let defectsResult: InspectionResult['defects'] = fallbackDefectsPartial();
+  let sealResult: InspectionResult['seal'] = fallbackSealPartial();
+  let subjectResult: SubjectAnalysis = fallbackSubjectPartial();
+  let productBounds: ProductBounds | undefined;
 
-  let subjectResult: SubjectAnalysis;
+  let analysisOk = false;
 
-  if (base64Data) {
-    try {
-      const resized = await manipulateAsync(
-        imageUri,
-        [{ resize: { width: 480 } }],
-        { base64: true, format: SaveFormat.JPEG, compress: 0.9 }
-      );
+  const qualities: [number, number][] = [[0.9, 480], [0.7, 400], [0.5, 320], [0.4, 280]];
 
-      if (resized.base64) {
-        const analysis = await performAnalysis(resized.base64, industryId);
-        if (analysis.needsFallback) {
-          if (__DEV__) console.warn('Image analysis fell back to defaults (decoder failed)');
-          colorResult = fallbackColor();
-          defectsResult = fallbackDefects();
-          sealResult = fallbackSeal();
-          subjectResult = fallbackSubject();
-        } else {
-          colorResult = analysis.color;
-          defectsResult = analysis.defects;
-          sealResult = analysis.seal;
-          subjectResult = analyzeSubjectType(analysis.decoded, analysis.decodedWidth, analysis.decodedHeight, subjectLabels, threshold);
-        }
-      } else {
-        if (__DEV__) console.warn('Image analysis fell back: no base64 after resize');
-        colorResult = fallbackColor();
-        defectsResult = fallbackDefects();
-        sealResult = fallbackSeal();
-        subjectResult = fallbackSubject();
-      }
-    } catch (e) {
-      if (__DEV__) console.warn('Image analysis fell back due to error:', e);
-      colorResult = fallbackColor();
-      defectsResult = fallbackDefects();
-      sealResult = fallbackSeal();
-      subjectResult = fallbackSubject();
+  for (const [q, w] of qualities) {
+    const result = await tryAnalyzeWithQuality(imageUri, q, w, industryId, subjectLabels);
+    if (result) {
+      colorResult = result.color;
+      defectsResult = result.defects;
+      sealResult = result.seal;
+      subjectResult = result.subject;
+      productBounds = result.bounds;
+      analysisOk = true;
+      break;
     }
-  } else {
-    if (__DEV__) console.warn('Image analysis fell back: no base64 data provided');
-    colorResult = fallbackColor();
-    defectsResult = fallbackDefects();
-    sealResult = fallbackSeal();
-    subjectResult = fallbackSubject();
+  }
+
+  if (!analysisOk) {
+    if (__DEV__) console.warn('Image analysis: all decode attempts failed, using partial results');
+    colorResult = fallbackColorPartial();
+    defectsResult = fallbackDefectsPartial();
+    sealResult = fallbackSealPartial();
+    subjectResult = fallbackSubjectPartial();
   }
 
   const statuses = [
@@ -189,6 +225,7 @@ export async function analyzeImage(
       status: 'ok',
     },
     subjectType: subjectResult,
+    productBounds,
     overallStatus,
   };
 }
@@ -227,41 +264,41 @@ function analyzeDimensions(
   };
 }
 
-function fallbackColor(): InspectionResult['color'] {
+function fallbackColorPartial(): InspectionResult['color'] {
   return {
-    dominantColor: 'no analizado',
-    dominantColorHex: '#000000',
+    dominantColor: 'no disponible',
+    dominantColorHex: '#888888',
     detectedColors: [],
     colorConsistency: 0,
     isMulticolor: false,
-    status: 'error',
+    status: 'warning',
   };
 }
 
-function fallbackDefects(): InspectionResult['defects'] {
+function fallbackDefectsPartial(): InspectionResult['defects'] {
   return {
     hasDefects: false,
     defectCount: 0,
-    defectTypes: ['análisis no disponible'],
-    status: 'error',
+    defectTypes: ['análisis de imagen no disponible'],
+    status: 'warning',
   };
 }
 
-function fallbackSeal(): InspectionResult['seal'] {
+function fallbackSealPartial(): InspectionResult['seal'] {
   return {
     sealIntact: false,
     confidence: 0,
-    status: 'error',
+    status: 'warning',
   };
 }
 
-function fallbackSubject(): SubjectAnalysis {
+function fallbackSubjectPartial(): SubjectAnalysis {
   return {
     isMedication: false,
     confidence: 0,
-    label: 'No se pudo analizar la imagen',
+    label: 'Imagen capturada — análisis visual no disponible',
     hasTextRegions: false,
     textRegionCount: 0,
-    status: 'error',
+    status: 'warning',
   };
 }
