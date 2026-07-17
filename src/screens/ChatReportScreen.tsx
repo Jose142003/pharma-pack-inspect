@@ -26,9 +26,13 @@ interface InspectionRow {
   created_at: number;
 }
 
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RouteProp } from '@react-navigation/native';
+import { RootStackParamList } from '../types/navigation';
+
 type Props = {
-  navigation: any;
-  route: any;
+  navigation: NativeStackNavigationProp<RootStackParamList, 'NoteReport'>;
+  route: RouteProp<RootStackParamList, 'NoteReport'>;
 };
 
 export default function ChatReportScreen({ navigation, route }: Props) {
@@ -46,6 +50,7 @@ export default function ChatReportScreen({ navigation, route }: Props) {
   }, [inspectionId]);
 
   async function loadInspection() {
+    if (!inspectionId) return;
     try {
       const db = await getDatabase();
       const row = await db.getFirstAsync<InspectionRow>(

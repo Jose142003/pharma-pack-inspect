@@ -45,6 +45,12 @@ android/app/keystore.properties
 # typescript
 *.tsbuildinfo
 
+# build artifacts
+output.json
+
+# google service account
+google-service-account.json
+
 # generated native folders
 /ios
 /android

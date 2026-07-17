@@ -522,10 +522,10 @@ export default function SettingsScreen({ navigation }: Props) {
           <Text style={s.menuLabel}>Versión</Text>
            <Text style={s.versionText}>2.1.0</Text>
         </View>
-        <TouchableOpacity style={s.menuRow} onPress={() => Linking.openURL('mailto:jose14chacon2003@gmail.com')}>
+        <TouchableOpacity style={s.menuRow} onPress={() => Linking.openURL('mailto:soporte@pharmapackinspect.com')}>
           <MaterialIcons name="email" size={22} color={theme.text} />
           <Text style={s.menuLabel}>Contacto</Text>
-          <Text style={s.versionText}>jose14chacon2003@gmail.com</Text>
+          <Text style={s.versionText}>soporte@pharmapackinspect.com</Text>
           <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
         </TouchableOpacity>
       </View>

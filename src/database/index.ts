@@ -264,6 +264,8 @@ export async function updateUser(
     profile_photo: string | null;
     tutorial_completed: number;
     account_type: string;
+    parent_user_id: string | null;
+    role: string;
   }>
 ): Promise<void> {
   const database = await getDatabase();
