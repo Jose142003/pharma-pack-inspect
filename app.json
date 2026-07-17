@@ -25,11 +25,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT",
         "android.permission.INTERNET"
-      ],
-      "packageAttributes": {
-        "description": "Inspección visual de empaques farmacéuticos, alimentos y productos. Detecta defectos, valida códigos de barras, verifica sellos y genera reportes de calidad.",
-        "privacyPolicyUrl": "https://jose142003.github.io/pharma-pack-inspect/PRIVACY_POLICY.html"
-      }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -42,19 +38,14 @@
       "expo-image-picker",
       "expo-sharing",
       "expo-font",
-      "expo-iap",
-      "@sentry/react-native"
+      "expo-iap"
     ],
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#E6F4FE"
-    },
     "extra": {
       "eas": {
         "projectId": "843483e6-ae47-428f-b9e5-791c0035ec8a"
       }
     },
-    "owner": "jose142003"
+    "owner": "jose142003",
+    "sdkVersion": "56.0.0"
   }
 }
