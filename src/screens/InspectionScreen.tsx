@@ -33,8 +33,8 @@ import { saveInspection, lookupProduct, saveProduct } from '../database';
 import type { StoredProduct } from '../database';
 import { ResultCard } from '../components/ResultCard';
 import { analyzeImage, InspectionResult } from '../utils/imageAnalysis';
+import { recognizeTextMultiPhoto, parseUserInput } from '../utils/ocr';
 import { getSubjectLabels } from '../utils/analysisEngine';
-import { recognizeText, parseUserInput } from '../utils/ocr';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
 
@@ -120,8 +120,8 @@ function aggregateResults(photos: PhotoEntry[], industry: { detectionLabel: stri
     },
     barcode: {
       detected: results.some(r => r.barcode.detected),
-      data: results.find(r => r.barcode.data)?.barcode.data ?? null,
-      type: results.find(r => r.barcode.type)?.barcode.type ?? null,
+      data: results.find(r => r.barcode.detected && r.barcode.data)?.barcode.data ?? null,
+      type: results.find(r => r.barcode.detected && r.barcode.type)?.barcode.type ?? null,
       status: results.map(r => r.barcode.status).reduce((a, s) => severity(a) >= severity(s) ? a : s),
     },
     subjectType: {
@@ -157,6 +157,7 @@ export default function InspectionScreen({ navigation }: Props) {
   const { user, refreshInspectionCount } = useAuth();
   const { industry } = useIndustry();
   const [facing, setFacing] = useState<CameraType>('back');
+  const [flash, setFlash] = useState<'off' | 'on'>('off');
   const [permission, requestPermission] = useCameraPermissions();
   const [photos, setPhotos] = useState<PhotoEntry[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
@@ -399,23 +400,23 @@ export default function InspectionScreen({ navigation }: Props) {
         setGtin(barcodeData.current.data);
       }
 
-      const firstPhoto = updatedPhotos[0];
-      if (firstPhoto) {
-        try {
-          const bounds = firstPhoto.result?.productBounds;
-          const ocrResult = await recognizeText(firstPhoto.uri, bounds);
-          if (ocrResult) {
-            if (ocrResult.productName) setProductName(ocrResult.productName);
-            if (ocrResult.activeIngredient) setActiveIngredient(ocrResult.activeIngredient);
-            if (ocrResult.dosageStrength) setDosageStrength(ocrResult.dosageStrength);
-            if (ocrResult.manufacturer) setManufacturer(ocrResult.manufacturer);
-            if (ocrResult.batchNumber) setBatchNumber(ocrResult.batchNumber);
-            if (ocrResult.expirationDate) setExpirationDate(ocrResult.expirationDate);
-            if (ocrResult.registrationNumber) setRegistrationNumber(ocrResult.registrationNumber);
-            if (ocrResult.gtin) setGtin(ocrResult.gtin);
-          }
-        } catch {}
-      }
+      try {
+        const ocrResult = await recognizeTextMultiPhoto(updatedPhotos);
+        if (ocrResult) {
+          if (ocrResult.productName) setProductName(ocrResult.productName);
+          if (ocrResult.activeIngredient) setActiveIngredient(ocrResult.activeIngredient);
+          if (ocrResult.dosageStrength) setDosageStrength(ocrResult.dosageStrength);
+          if (ocrResult.dosageForm) setDosageForm(ocrResult.dosageForm);
+          if (ocrResult.manufacturer) setManufacturer(ocrResult.manufacturer);
+          if (ocrResult.batchNumber) setBatchNumber(ocrResult.batchNumber);
+          if (ocrResult.expirationDate) setExpirationDate(ocrResult.expirationDate);
+          if (ocrResult.registrationNumber) setRegistrationNumber(ocrResult.registrationNumber);
+          if (ocrResult.gtin) setGtin(ocrResult.gtin);
+          if (ocrResult.volume) setVolume(ocrResult.volume);
+          if (ocrResult.netWeight) setNetWeight(ocrResult.netWeight);
+          if (ocrResult.storageConditions) setStorageConditions(ocrResult.storageConditions);
+        }
+      } catch {}
 
       setAnalyzedResult(finalResult);
 
@@ -437,7 +438,7 @@ export default function InspectionScreen({ navigation }: Props) {
     } finally {
       setAnalyzing(false);
     }
-  }, [photos, industry, productName, batchNumber, manufacturer]);
+  }, [photos, industry, productName, batchNumber, manufacturer, activeIngredient, dosageStrength, dosageForm, gtin, registrationNumber, storageConditions, netWeight, volume, barcodeData, foundProductRef]);
 
   const handleSaveInspection = useCallback(async () => {
     if (!user || !analyzedResult || photos.length === 0) {
@@ -522,7 +523,7 @@ export default function InspectionScreen({ navigation }: Props) {
     } catch {
       Alert.alert('Error', 'No se pudo guardar el producto');
     }
-  }, [barcodeData, productName, manufacturer, activeIngredient, dosageStrength, dosageForm, gtin, registrationNumber, storageConditions, industry]);
+  }, [barcodeData, productName, manufacturer, activeIngredient, dosageStrength, dosageForm, gtin, registrationNumber, storageConditions, netWeight, volume, industry]);
 
   const resetInspection = useCallback(() => {
     setPhotos([]);
@@ -589,6 +590,10 @@ export default function InspectionScreen({ navigation }: Props) {
 
   const toggleCameraFacing = useCallback(() => {
     setFacing((current) => (current === 'back' ? 'front' : 'back'));
+  }, []);
+
+  const toggleFlash = useCallback(() => {
+    setFlash((current) => (current === 'off' ? 'on' : 'off'));
   }, []);
 
   if (!permission) return null;
@@ -907,7 +912,7 @@ export default function InspectionScreen({ navigation }: Props) {
           ref={cameraRef}
           style={s.camera}
           facing={facing}
-          flash="off"
+          flash={flash}
           autofocus="on"
           onBarcodeScanned={handleBarcodeScanned}
           barcodeScannerSettings={{
@@ -965,9 +970,14 @@ export default function InspectionScreen({ navigation }: Props) {
           )}
 
           {photoCount > 0 && photoCount < 4 && (
-            <TouchableOpacity style={s.controlButton} onPress={toggleCameraFacing}>
-              <MaterialIcons name="flip-camera-android" size={28} color="#fff" />
-            </TouchableOpacity>
+            <>
+              <TouchableOpacity style={s.controlButton} onPress={toggleFlash}>
+                <MaterialIcons name={flash === 'on' ? 'flash-on' : 'flash-off'} size={26} color={flash === 'on' ? '#FFD700' : '#fff'} />
+              </TouchableOpacity>
+              <TouchableOpacity style={s.controlButton} onPress={toggleCameraFacing}>
+                <MaterialIcons name="flip-camera-android" size={28} color="#fff" />
+              </TouchableOpacity>
+            </>
           )}
 
           {photoCount === 0 && (
@@ -977,6 +987,9 @@ export default function InspectionScreen({ navigation }: Props) {
               </TouchableOpacity>
               <TouchableOpacity style={s.controlButton} onPress={() => setShowUrlModal(true)}>
                 <MaterialIcons name="link" size={26} color="#fff" />
+              </TouchableOpacity>
+              <TouchableOpacity style={s.controlButton} onPress={toggleFlash}>
+                <MaterialIcons name={flash === 'on' ? 'flash-on' : 'flash-off'} size={26} color={flash === 'on' ? '#FFD700' : '#fff'} />
               </TouchableOpacity>
               <TouchableOpacity style={s.controlButton} onPress={toggleCameraFacing}>
                 <MaterialIcons name="flip-camera-android" size={28} color="#fff" />

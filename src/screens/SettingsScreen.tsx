@@ -30,7 +30,7 @@ type Props = {
 export default function SettingsScreen({ navigation }: Props) {
   const { theme, mode, setMode } = useTheme();
   const { industry, industryId, setIndustryId } = useIndustry();
-  const { user, updateProfile, logout, deleteAccount, changePassword, inspectionCount } = useAuth();
+  const { user, updateProfile, logout, deleteAccount, changePassword, inspectionCount, refreshInspectionCount } = useAuth();
   const [historyCount, setHistoryCount] = useState(0);
   const [lockEnabled, setLockEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -215,6 +215,7 @@ export default function SettingsScreen({ navigation }: Props) {
           try {
             await deleteAllInspections(user.id);
             setHistoryCount(0);
+            refreshInspectionCount().catch(() => {});
           } catch {
             Alert.alert('Error', 'No se pudo borrar el historial');
           }
@@ -296,7 +297,7 @@ export default function SettingsScreen({ navigation }: Props) {
           </View>
           <View style={s.statCard}>
             <MaterialIcons name="calendar-today" size={28} color={theme.primary} />
-            <Text style={s.statNumber}>2.0.0</Text>
+            <Text style={s.statNumber}>2.1.0</Text>
             <Text style={s.statLabel}>Versión</Text>
           </View>
         </View>
@@ -508,7 +509,7 @@ export default function SettingsScreen({ navigation }: Props) {
         <View style={s.menuRow}>
           <MaterialIcons name="info" size={22} color={theme.text} />
           <Text style={s.menuLabel}>Versión</Text>
-           <Text style={s.versionText}>2.0.0</Text>
+           <Text style={s.versionText}>2.1.0</Text>
         </View>
         <TouchableOpacity style={s.menuRow} onPress={() => Linking.openURL('mailto:jose14chacon2003@gmail.com')}>
           <MaterialIcons name="email" size={22} color={theme.text} />
@@ -519,7 +520,7 @@ export default function SettingsScreen({ navigation }: Props) {
       </View>
 
       {/* PIN Modal */}
-      <Modal visible={pinModal} transparent animationType="fade">
+      <Modal visible={pinModal} transparent animationType="fade" onRequestClose={() => { setPinModal(false); setNewPin(''); setLockEnabled(false); }}>
         <View style={s.modalOverlay}>
           <View style={s.modalContent}>
             <Text style={s.modalTitle}>Crear PIN de 4 dígitos</Text>

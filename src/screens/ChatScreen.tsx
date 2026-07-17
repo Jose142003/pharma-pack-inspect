@@ -10,8 +10,11 @@ import { useIndustry } from '../context/IndustryContext';
 import { getMessages, subscribeToMessages, sendMessage, ChatMessage } from '../services/chat';
 import { hexToRgba } from '../utils/colorUtils';
 
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../types/navigation';
+
 type Props = {
-  navigation: any;
+  navigation: NativeStackNavigationProp<RootStackParamList>;
 };
 
 export default function ChatScreen({ navigation }: Props) {

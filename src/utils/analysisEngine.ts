@@ -404,10 +404,12 @@ export function analyzeColor(
     const fhexG = Math.round(finalG).toString(16).padStart(2, '0');
     const fhexB = Math.round(finalB).toString(16).padStart(2, '0');
 
+    const mergedPct = (buckets[maxIdx] / totalPixels) * 100;
+
     detectedColors.push({
       name,
       hex: `#${fhexR}${fhexG}${fhexB}`,
-      percentage: Math.round(pct * 10) / 10,
+      percentage: Math.round(mergedPct * 10) / 10,
       r: Math.round(finalR),
       g: Math.round(finalG),
       b: Math.round(finalB),

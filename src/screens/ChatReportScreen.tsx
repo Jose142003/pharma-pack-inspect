@@ -13,8 +13,6 @@ interface InspectionRow {
   id: number;
   product_name: string | null;
   batch_number: string | null;
-  pharmacy: string | null;
-  location: string | null;
   overall_status: string;
   active_ingredient: string | null;
   dosage_strength: string | null;
@@ -67,12 +65,12 @@ export default function ChatReportScreen({ navigation, route }: Props) {
       await sendMessage({
         user_id: user.id,
         user_name: user.username,
-        content: `Compartió un reporte de "${inspection.product_name || 'medicamento'}"`,
+        content: `Compartió un reporte de "${inspection.product_name || 'producto'}"`,
         type: 'report',
         report: {
           medicine_name: inspection.product_name || 'No especificado',
-          pharmacy: inspection.pharmacy || 'No especificada',
-          location: inspection.location || '',
+          pharmacy: inspection.manufacturer || 'No especificado',
+          location: industry.locationLabel,
           status: inspection.overall_status === 'ok' ? 'good' : 'bad',
         },
       });
@@ -104,7 +102,7 @@ export default function ChatReportScreen({ navigation, route }: Props) {
             <Text style={s.reportMedicine}>{inspection.product_name || 'No especificado'}</Text>
             <View style={s.reportLine}>
               <Text style={s.reportLabel}>{industry.locationLabel}:</Text>
-              <Text style={s.reportValue}>{inspection.pharmacy || 'No especificada'}</Text>
+              <Text style={s.reportValue}>{inspection.manufacturer || 'No especificado'}</Text>
             </View>
             <View style={s.reportLine}>
               <Text style={s.reportLabel}>Lote:</Text>

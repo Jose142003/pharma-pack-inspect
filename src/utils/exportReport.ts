@@ -113,7 +113,7 @@ export async function exportToTxt(
 
   const report = lines.join('\n');
   const file = new File(Paths.cache, `reporte-${inspection.id}.txt`);
-  file.write(report);
+  await file.write(report);
   return file.uri;
 }
 

@@ -222,7 +222,7 @@ export async function analyzeImage(
       detected: false,
       data: null,
       type: null,
-      status: 'ok',
+      status: 'warning',
     },
     subjectType: subjectResult,
     productBounds,

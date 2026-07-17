@@ -2,16 +2,13 @@ import * as Crypto from 'expo-crypto';
 
 const ITERATIONS = 10000;
 
-function generateSalt(): string {
-  const arr = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) {
-    arr[i] = (Date.now() * Math.random() * 256) & 0xff;
-  }
-  return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+async function generateSalt(): Promise<string> {
+  const uuid = Crypto.randomUUID();
+  return uuid.replace(/-/g, '').slice(0, 32);
 }
 
 export async function hashPassword(password: string, existingSalt?: string): Promise<string> {
-  const salt = existingSalt || generateSalt();
+  const salt = existingSalt || await generateSalt();
   let hash = password + salt;
   for (let i = 0; i < ITERATIONS; i++) {
     hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, hash);
