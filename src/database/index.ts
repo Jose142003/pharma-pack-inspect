@@ -141,6 +141,18 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
   } catch { }
 
   try {
+    await database.execAsync('ALTER TABLE users ADD COLUMN parent_user_id TEXT');
+  } catch { }
+
+  try {
+    await database.execAsync('ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT \"admin\"');
+  } catch { }
+
+  try {
+    await database.execAsync('CREATE INDEX IF NOT EXISTS idx_users_parent ON users(parent_user_id)');
+  } catch { }
+
+  try {
     await database.execAsync(`
       CREATE TABLE IF NOT EXISTS subscriptions (
         user_id TEXT PRIMARY KEY NOT NULL,
@@ -188,6 +200,8 @@ export interface StoredUser {
   created_at: number;
   tutorial_completed: number;
   account_type: string;
+  parent_user_id: string | null;
+  role: string;
 }
 
 export async function createUser(
@@ -672,4 +686,56 @@ export async function saveProduct(
     data.industry ?? 'pharmacy',
     Date.now()
   );
+}
+
+export interface TeamMember {
+  id: string;
+  username: string;
+  email: string;
+  role: string;
+  created_at: number;
+  inspection_count: number;
+}
+
+export async function getTeamMembers(parentUserId: string): Promise<TeamMember[]> {
+  const database = await getDatabase();
+  const members = await database.getAllAsync<StoredUser>(
+    'SELECT * FROM users WHERE parent_user_id = ?',
+    parentUserId
+  );
+  const result: TeamMember[] = [];
+  for (const m of members) {
+    const count = await database.getFirstAsync<{ cnt: number }>(
+      'SELECT COUNT(*) as cnt FROM inspections WHERE user_id = ?',
+      m.id
+    );
+    result.push({
+      id: m.id,
+      username: m.username,
+      email: m.email,
+      role: m.role,
+      created_at: m.created_at,
+      inspection_count: count?.cnt ?? 0,
+    });
+  }
+  return result;
+}
+
+export async function getTeamMemberCount(parentUserId: string): Promise<number> {
+  const database = await getDatabase();
+  const row = await database.getFirstAsync<{ cnt: number }>(
+    'SELECT COUNT(*) as cnt FROM users WHERE parent_user_id = ?',
+    parentUserId
+  );
+  return row?.cnt ?? 0;
+}
+
+export async function removeTeamMember(memberId: string): Promise<void> {
+  const database = await getDatabase();
+  await deleteImageFiles(database, memberId);
+  await database.runAsync('DELETE FROM inspections WHERE user_id = ?', memberId);
+  await database.runAsync('DELETE FROM settings WHERE user_id = ?', memberId);
+  await database.runAsync('DELETE FROM chat_messages WHERE user_id = ?', memberId);
+  await database.runAsync('DELETE FROM subscriptions WHERE user_id = ?', memberId);
+  await database.runAsync('DELETE FROM users WHERE id = ?', memberId);
 }

@@ -18,6 +18,8 @@ export interface User {
   tutorialCompleted: boolean;
   accountType: 'personal' | 'empresa';
   needsSubscription?: boolean;
+  parentUserId?: string | null;
+  role?: string;
 }
 
 interface AuthContextType {
@@ -36,6 +38,10 @@ interface AuthContextType {
   biometricLogin: () => Promise<string | null>;
   inspectionCount: number;
   refreshInspectionCount: () => Promise<void>;
+  addTeamMember: (username: string, email: string, password: string) => Promise<string | null>;
+  teamMembers: DB.TeamMember[];
+  refreshTeamMembers: () => Promise<void>;
+  removeTeamMember: (memberId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>(null!);
@@ -67,6 +73,8 @@ async function toUser(stored: DB.StoredUser): Promise<User> {
     tutorialCompleted: stored.tutorial_completed === 1,
     accountType: stored.account_type === 'empresa' ? 'empresa' : 'personal',
     needsSubscription: await checkNeedsSubscription(stored.id, stored.account_type),
+    parentUserId: stored.parent_user_id,
+    role: stored.role,
   };
 }
 
@@ -76,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isFirstLaunch, setIsFirstLaunch] = useState(false);
   const [inspectionCount, setInspectionCount] = useState(0);
   const [tutorialSkipped, setTutorialSkipped] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<DB.TeamMember[]>([]);
 
   useEffect(() => {
     init();
@@ -115,6 +124,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (user) refreshInspectionCount().catch(() => {});
+  }, [user]);
+
+  async function refreshTeamMembers() {
+    if (!user || user.accountType !== 'empresa' || user.parentUserId) {
+      setTeamMembers([]);
+      return;
+    }
+    try {
+      const members = await DB.getTeamMembers(user.id);
+      setTeamMembers(members);
+    } catch {
+      setTeamMembers([]);
+    }
+  }
+
+  useEffect(() => {
+    if (user?.accountType === 'empresa' && !user.parentUserId) {
+      refreshTeamMembers().catch(() => {});
+    }
   }, [user]);
 
   const login = useCallback(async (email: string, password: string): Promise<string | null> => {
@@ -251,10 +279,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user]
   );
 
+  const addTeamMember = useCallback(
+    async (username: string, email: string, password: string): Promise<string | null> => {
+      if (!user || user.accountType !== 'empresa') return 'Solo cuentas empresa pueden agregar miembros';
+      if (user.parentUserId) return 'No tienes permisos para agregar miembros';
+
+      try {
+        const count = await DB.getTeamMemberCount(user.id);
+        if (count >= 5) return 'Máximo 5 miembros por equipo';
+
+        const emailLower = email.toLowerCase();
+        const usernameLower = username.toLowerCase();
+
+        const existingEmail = await DB.findUserByEmail(emailLower);
+        if (existingEmail) return 'El email ya está registrado';
+
+        const existingUser = await DB.findUserByUsername(usernameLower);
+        if (existingUser) return 'El usuario ya existe';
+
+        const id = generateId();
+        const hashed = await hashPassword(password);
+        await DB.createUser(id, usernameLower, emailLower, hashed, 'empresa');
+
+        await DB.updateUser(id, {
+          parent_user_id: user.id,
+          role: 'inspector',
+        });
+
+        await refreshTeamMembers();
+        return null;
+      } catch (e) {
+        return 'Error al agregar miembro: ' + (e instanceof Error ? e.message : String(e));
+      }
+    },
+    [user, refreshTeamMembers]
+  );
+
+  const removeMember = useCallback(
+    async (memberId: string): Promise<void> => {
+      await DB.removeTeamMember(memberId);
+      await refreshTeamMembers();
+    },
+    [refreshTeamMembers]
+  );
+
   return (
     <AuthContext.Provider
       value={{
-          user,
+        user,
         isLoading,
         isFirstLaunch,
         tutorialSkipped,
@@ -269,6 +341,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         biometricLogin,
         inspectionCount,
         refreshInspectionCount,
+        addTeamMember,
+        teamMembers,
+        refreshTeamMembers,
+        removeTeamMember: removeMember,
       }}
     >
       {children}

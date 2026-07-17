@@ -15,4 +15,5 @@ export type RootStackParamList = {
   Subscription: undefined;
   Compare: { idA: number; idB: number };
   Expiring: undefined;
+  TeamManagement: undefined;
 };

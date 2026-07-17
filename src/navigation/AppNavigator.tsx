@@ -20,6 +20,7 @@ import StatsScreen from '../screens/StatsScreen';
 import SubscriptionScreen from '../screens/SubscriptionScreen';
 import ExpiringScreen from '../screens/ExpiringScreen';
 import CompareScreen from '../screens/CompareScreen';
+import TeamManagementScreen from '../screens/TeamManagementScreen';
 
 const Stack = createNativeStackNavigator();
 const INACTIVITY_TIMEOUT = 5 * 60 * 1000;
@@ -229,6 +230,16 @@ export default function AppNavigator() {
               options={{
                 headerShown: true,
                 title: 'Comparar',
+                headerStyle: { backgroundColor: theme.surface },
+                headerTintColor: theme.text,
+              }}
+            />
+            <Stack.Screen
+              name="TeamManagement"
+              component={TeamManagementScreen}
+              options={{
+                headerShown: true,
+                title: 'Gestionar Equipo',
                 headerStyle: { backgroundColor: theme.surface },
                 headerTintColor: theme.text,
               }}

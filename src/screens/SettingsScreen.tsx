@@ -30,7 +30,7 @@ type Props = {
 export default function SettingsScreen({ navigation }: Props) {
   const { theme, mode, setMode } = useTheme();
   const { industry, industryId, setIndustryId } = useIndustry();
-  const { user, updateProfile, logout, deleteAccount, changePassword, inspectionCount, refreshInspectionCount } = useAuth();
+  const { user, updateProfile, logout, deleteAccount, changePassword, inspectionCount, refreshInspectionCount, teamMembers } = useAuth();
   const [historyCount, setHistoryCount] = useState(0);
   const [lockEnabled, setLockEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -479,6 +479,17 @@ export default function SettingsScreen({ navigation }: Props) {
                 ? `Renovar suscripción (${subscriptionDays} días)`
                 : 'Gestionar suscripción'}
             </Text>
+            <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
+          </TouchableOpacity>
+        )}
+
+        {user?.accountType === 'empresa' && !user.parentUserId && (
+          <TouchableOpacity style={s.menuRow} onPress={() => navigation.navigate('TeamManagement')}>
+            <MaterialIcons name="group" size={22} color={theme.text} />
+            <Text style={s.menuLabel}>Gestionar Equipo</Text>
+            <View style={s.badgeSmall}>
+              <Text style={s.badgeSmallText}>{teamMembers.length}</Text>
+            </View>
             <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
           </TouchableOpacity>
         )}
